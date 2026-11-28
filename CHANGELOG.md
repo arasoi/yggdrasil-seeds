@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-11-28 (11)
+
+- **dune-awakening 0.6.4**: the Director panel add-on is configured: it connects to the battlegroup's database instead of waiting on its own setup wizard, and keeps its data across rebuilds. Start, stop and logs stay in Yggdrasil; its broker features stay off (the game broker's certificate is self-signed).
+
 ## 2026-11-28 (10)
 
 - **dune-awakening 0.6.3**: the map servers connect to the message brokers (they were given the broker addresses in a form they ignore), so the sietch is published under the battlegroup in the in-game server browser.

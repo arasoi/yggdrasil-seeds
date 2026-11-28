@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.6.3"
+version: "0.6.4"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -663,26 +663,21 @@ containers:
     # or /game/dune-admin itself. The install block is left exactly as 0.5.0
     # had it, so changing this needs no new download of the game files.
     workdir: /game
-    # -setup normally runs interactively on first install; this addon has
-    # no way to run that wizard, so its config has to be supplied entirely
-    # through environment variables (the "docker" provider mode's own
-    # supported path) rather than the generated config.yaml a real install
-    # would produce. Confirmed field names from the tool's own published
-    # documentation, not yet from a real boot.
     command: >-
       sh -c 'if [ -d /game/dune-admin ]; then cd /game/dune-admin; fi; exec ./dune-admin'
 
+    # dune-admin keeps its servers and settings in its own SQLite store and
+    # reads env vars only when it has a config to connect with; on an empty
+    # store with no config.yaml it waits for its web setup wizard instead
+    # (seen live on 0.6.3: "no config.yaml -- fresh install"). So its config
+    # is a file (configs/dune-admin.yaml, written by config.files below) in a
+    # volume that also holds that store, so neither is lost on a rebuild. No
+    # DB_* or CONTROL env: dune-admin lets an env var override config.yaml,
+    # and CONTROL=docker would select a provider this container cannot run.
+    volumes:
+      - { from: data, to: /data }
     env:
-      CONTROL: docker
-      DB_HOST: postgres
-      DB_PORT: "5432"
-      DB_USER: dune
-      DB_PASS: "{{.Vars.db_password}}"
-      DB_NAME: "{{.Vars.db_name}}"
-      DB_SCHEMA: dune
-      BROKER_GAME_ADDR: "game-rmq:5672"
-      BROKER_ADMIN_ADDR: "admin-rmq:5672"
-      LISTEN_ADDR: ":8080"
+      DUNE_ADMIN_CONFIG_DIR: /data
     depends_on:
       - { role: postgres, condition: healthy }
       - { role: game, condition: started }
@@ -800,6 +795,8 @@ config:
     - { path: volumes/gateway/conf/gateway.ini, source_path: configs/gateway.ini, manage: always }
     - { path: volumes/partitions/ygg/sync_partitions.py, source_path: configs/sync_partitions.py, manage: always }
     - { path: volumes/partitions/ygg/director.ini, source_path: configs/director.ini, manage: always }
+    # Imported by dune-admin once, into an empty store; see the file's header.
+    - { path: volumes/director-panel/data/config.yaml, source_path: configs/dune-admin.yaml, manage: always }
 
 stop:
   # Confirmed from real deployment: SIGTERM with a long timeout, not a
@@ -832,7 +829,8 @@ backup:
 #     suffix with a digit
 #
 # Not yet seen: a player connecting; the map servers getting past partition
-# loading with the director initialised; the dune-admin panel's own config.
+# loading with the director initialised; dune-admin connecting to the
+# database with the config.yaml this seed writes (from 0.6.4).
 # The director logs "Missing required environment variable for IGWO": IGWO is
 # Funcom's Kubernetes API, used to scale map servers, and community Docker
 # deployments run without it.

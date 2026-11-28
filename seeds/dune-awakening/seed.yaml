@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.6.4"
+version: "0.6.5"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -89,8 +89,14 @@ install:
     # no second install mechanism for a companion tool. Pinned to a specific
     # verified release rather than "latest", matching every other pinned
     # download in this catalog.
+    # v0.49.0 is the first release that reads the 1.5.3 game schema (Funcom
+    # replaced encrypted_accounts.platform_id and dropped dune.get_solaris_id);
+    # v0.48.2 failed its GM account and every player-stats query against it,
+    # seen live on build 2181988. The sha256 is the one the release's own
+    # checksums.txt publishes.
     - op: download
-      url: "https://github.com/Icehunter/dune-admin/releases/download/v0.48.2/dune-admin_linux_amd64.tar.gz"
+      url: "https://github.com/Icehunter/dune-admin/releases/download/v0.49.5/dune-admin_linux_amd64.tar.gz"
+      sha256: 82c705d4aa31de42f6cf8b9f6fcfe6f2aabc7782270f975b711625fd911c11f3
       into: dune-admin.tar.gz
       name: "Director panel (dune-admin)"
     - op: extract
@@ -660,8 +666,7 @@ containers:
     # mount; this is the exit 127 every earlier version of this seed hit.
     mount_install: true
     # Run from wherever the archive put the binary: a dune-admin directory,
-    # or /game/dune-admin itself. The install block is left exactly as 0.5.0
-    # had it, so changing this needs no new download of the game files.
+    # or /game/dune-admin itself (every release so far unpacks it at the top).
     workdir: /game
     command: >-
       sh -c 'if [ -d /game/dune-admin ]; then cd /game/dune-admin; fi; exec ./dune-admin'

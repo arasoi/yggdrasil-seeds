@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-11-28 (12)
+
+- **dune-awakening 0.6.5**: the Director panel add-on moves to dune-admin 0.49.5, the first release that reads the current game's database schema; 0.48.2 could not load player data. Rebuilding downloads the game files again beside the running server.
+
 ## 2026-11-28 (11)
 
 - **dune-awakening 0.6.4**: the Director panel add-on is configured: it connects to the battlegroup's database instead of waiting on its own setup wizard, and keeps its data across rebuilds. Start, stop and logs stay in Yggdrasil; its broker features stay off (the game broker's certificate is self-signed).

@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.7.1"
+version: "0.8.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -117,6 +117,33 @@ server:
     # failing with "permission denied"). The primary's command copies them
     # into Saved/UserSettings as root before run.sh starts.
     - { from: usersettings, to: /ygg-usersettings }
+
+# A battlegroup with more than one Sietch is a cluster (ADR-228): its first
+# member, the host, runs everything a battlegroup shares (the services below)
+# and Sietch 1; every other member runs only its own Sietch's map server and
+# the step that registers it, reaching the host's database and brokers over
+# the cluster's shared network by the same names a standalone server uses.
+# The battlegroup's values (token, region, id, database name and password)
+# are the cluster's; each Sietch's name, password and game settings default
+# to the cluster's and can be set per member. A server outside a cluster is a
+# battlegroup of one Sietch, exactly as before.
+cluster:
+  supported: true
+  # Required by the format; nothing in this game reads a shared directory.
+  mount: /cluster
+  network: shared
+  services:
+    - postgres
+    - admin-rmq
+    - game-rmq
+    - db-init
+    - partitions
+    - gateway
+    - director
+    - text-router
+    - overmap
+    - arrakeen
+    - director-panel
 
 # ---------------------------------------------------------------------------
 # HOW THIS SEED MIRRORS FUNCOM'S OWN SETUP
@@ -335,7 +362,33 @@ containers:
       PGDATABASE: "{{.Vars.db_name}}"
       DUNE_WORLD_TEMPLATE: /game/scripts/setup/templates/world-template.yaml
       DUNE_SEED_DIRECTOR_INI: /ygg/director.ini
-      DUNE_SIETCHES: "{{.Vars.sietches}}"
+    volumes:
+      - { from: ygg, to: /ygg }
+
+  - role: sietch
+    name: Sietch registration
+    description: >-
+      Registers this server's Sietch with the battlegroup: its Survival_1
+      dimension (the cluster member's number), its partition (1 for the host,
+      1000 + the number for any other member) and its name. On a member that
+      is not the host it waits for the host's database, over the cluster's
+      network.
+    once: true
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2181988-0-shipping", loaded: true }
+    depends_on:
+      # Both are cluster services: on a member that is not the host these
+      # edges are dropped and the script waits for the database itself.
+      - { role: postgres, condition: healthy }
+      - { role: partitions, condition: completed }
+    command: /ygg/register_sietch.py
+    env:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: dune
+      PGPASSWORD: "{{.Vars.db_password}}"
+      PGDATABASE: "{{.Vars.db_name}}"
+      DUNE_SIETCH_ORDINAL: "{{.ClusterOrdinal}}"
+      DUNE_SIETCH_LABEL: '{{index .Settings "sietch_name"}}'
     volumes:
       - { from: ygg, to: /ygg }
 
@@ -375,8 +428,8 @@ containers:
       FuncomLiveServices__RmqTlsEnabled: "true"
       FuncomLiveServices__BattlegroupAuthorizationPreset: BattlegroupInternal
       FuncomLiveServices__DefaultFlsEnvironment: retail
-      OPT_SERVERNAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
-      BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
+      OPT_SERVERNAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
       OPT_DISPLAY_NAME: "{{.Vars.world_name}}"
       gateway_farm_api_key: "{{.Vars.fls_token}}"
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
@@ -425,9 +478,9 @@ containers:
       Database__dbname: "{{.Vars.db_name}}"
       Database__name: "{{.Vars.db_name}}"
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
-      BATTLEGROUP_DISPLAY_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
-      BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
-      OPT_SERVERNAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
+      BATTLEGROUP_DISPLAY_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      OPT_SERVERNAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
       OPT_DISPLAY_NAME: "{{.Vars.world_name}}"
       FuncomLiveServices__ServiceAuthToken: "{{.Vars.fls_token}}"
       FuncomLiveServices__RmqTlsEnabled: "true"
@@ -467,9 +520,9 @@ containers:
       Database__dbname: "{{.Vars.db_name}}"
       Database__name: "{{.Vars.db_name}}"
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
-      BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
-      BATTLEGROUP_DISPLAY_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
-      OPT_SERVERNAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
+      BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_DISPLAY_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      OPT_SERVERNAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
       OPT_DISPLAY_NAME: "{{.Vars.world_name}}"
       BATTLEGROUP_REGION_NAME: "{{.Vars.region}}"
       BATTLEGROUP_LANGUAGE: en-US
@@ -494,6 +547,10 @@ containers:
       - { role: director, condition: started }
       - { role: gateway, condition: started }
       - { role: text-router, condition: started }
+      - { role: sietch, condition: completed }
+    # On a cluster member that is not the host every dependency above but the
+    # last is a cluster service, dropped from its pod (ADR-228): it waits for
+    # its Sietch's registration, which waits for the host's database.
     # db-init is technically transitive here already -- gateway/director/
     # text-router each wait on it themselves, and game only waits for their
     # own start, which cannot happen until their own wait resolves. Declared
@@ -530,7 +587,7 @@ containers:
       -FarmRegion={{shellquote .Vars.region}}
       -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
       -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
-      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6))))}}
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
       -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
       -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
       -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
@@ -543,15 +600,15 @@ containers:
       --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
       -Port={{.Ports.game}} -IGWPort={{index .Ports "game-igw"}}
       -MultiHome=$POD_IP
-      -PartitionIndex=1
+      -PartitionIndex={{if .ClusterOrdinal}}{{printf "10%02d" .ClusterOrdinal}}{{else}}1{{end}}
     env:
       WORLD_NAME: "{{.Vars.world_name}}"
       # Funcom's template gives every service this secret (rmq-game-secret);
       # the map servers need it to log in to the brokers.
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
       # What Funcom's server operator sets on every map server.
-      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
-      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
       BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
     ports:
       - { name: game, protocol: udp, default: 7777, kind: game }
@@ -574,55 +631,6 @@ containers:
   # allocated port pair, matching PartitionIndex 2 and 3 in a real
   # deployment.
 
-  - role: sietch-2
-    name: Sietch 2
-    description: >-
-      EXPERIMENTAL. A second Sietch: another copy of the Hagga Basin
-      (Survival_1, dimension 1) with its own map server, the way Funcom's
-      battlegroup editor adds one. Needs "Sietches" set to 2 as well, which
-      creates its partition. Shares everything else in the battlegroup. The
-      game names it Alraab. Settings from the Settings page reach the first
-      Sietch only.
-    optional: true
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
-    depends_on:
-      - { role: partitions, condition: completed }
-      - { role: game, condition: started }
-    # Same flags as the first Sietch's, with partition 1001 (sync_partitions.py's
-    # SIETCH_PARTITION_BASE + 1), its own ports, and its own Saved directory,
-    # as each Sietch has in Funcom's setup and in DASH's.
-    command: >-
-      sh -c 'POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
-      /Game/Dune/Maps/Arrakis/SOC_1/Survival_1
-      -FarmRegion={{shellquote .Vars.region}}
-      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
-      -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
-      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6))))}}
-      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
-      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
-      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
-      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
-      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
-      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
-      -RMQGameTlsEnabled=true
-      {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
-      --RMQGameHostname=game-rmq --RMQGamePort=5672
-      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
-      -Port={{index .Ports "sietch2-port"}} -IGWPort={{index .Ports "sietch2-igw"}}
-      -MultiHome=$POD_IP
-      -PartitionIndex=1001
-    volumes:
-      - { from: saved, to: /home/dune/server/DuneSandbox/Saved }
-    env:
-      WORLD_NAME: "{{.Vars.world_name}}"
-      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
-      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
-      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
-      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
-    ports:
-      - { name: sietch2-port, protocol: udp, default: 7780, kind: other }
-      - { name: sietch2-igw, protocol: udp, default: 7891, kind: other }
-
   - role: overmap
     name: Overmap
     description: >-
@@ -639,7 +647,7 @@ containers:
       -FarmRegion={{shellquote .Vars.region}}
       -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
       -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
-      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6))))}}
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
       -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
       -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
       -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
@@ -659,8 +667,8 @@ containers:
       # the map servers need it to log in to the brokers.
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
       # What Funcom's server operator sets on every map server.
-      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
-      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
       BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
     ports:
       - { name: overmap-port, protocol: udp, default: 7778, kind: other }
@@ -679,7 +687,7 @@ containers:
       -FarmRegion={{shellquote .Vars.region}}
       -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
       -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
-      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6))))}}
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
       -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
       -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
       -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
@@ -699,8 +707,8 @@ containers:
       # the map servers need it to log in to the brokers.
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
       # What Funcom's server operator sets on every map server.
-      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
-      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
       BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
     ports:
       - { name: arrakeen-port, protocol: udp, default: 7779, kind: other }
@@ -755,27 +763,14 @@ variables:
     default: World
     editable: true
 
-  - name: sietches
-    label: Sietches
-    description: >-
-      EXPERIMENTAL. How many Sietches (copies of the Hagga Basin) the
-      battlegroup lists. 2 adds the partition the optional Sietch 2 add-on
-      runs; turn that add-on on with it. Going back to 1 blocks the second
-      Sietch's partition without deleting what was built there.
-    type: select
-    default: "1"
-    editable: true
-    options:
-      - { value: "1", label: "1" }
-      - { value: "2", label: "2" }
-
   - name: battlegroup_id
     label: Battlegroup ID (override)
     description: >-
       Leave blank. Funcom Live Services lets a self-host token manage only the
       battlegroup named sh-<HostId>-<six lowercase letters>, where the HostId
       is read from the token itself; this server derives it, as Funcom's own
-      setup script does, with the letters taken from the server's id. A digit
+      setup script does, with the letters taken from its cluster's id (or the
+      server's own, outside a cluster). A digit
       in the suffix is refused. Set this only to keep the
       identity of a battlegroup registered elsewhere (an AMP or Funcom-script
       install), in that exact form.
@@ -826,6 +821,7 @@ variables:
 
   - name: server_login_password
     label: Server password
+    per_server: true
     description: Leave blank for a public server. Sent to players joining as the world's own connect password.
     type: password
     default: ""
@@ -876,6 +872,7 @@ settings:
   - name: sietch_name
     group: Sietch
     label: Sietch name
+    per_server: true
     description: >-
       The name players see for this Sietch in the server list. Blank keeps the
       game's own. No ' | or " characters, which Funcom's setup refuses.
@@ -1569,6 +1566,7 @@ config:
     - { path: volumes/gateway/conf/gateway.ini, source_path: configs/gateway.ini, manage: always }
     - { path: volumes/partitions/ygg/sync_partitions.py, source_path: configs/sync_partitions.py, manage: always }
     - { path: volumes/partitions/ygg/director.ini, source_path: configs/director.ini, manage: always }
+    - { path: volumes/sietch/ygg/register_sietch.py, source_path: configs/register_sietch.py, manage: always }
     # Imported by dune-admin once, into an empty store; see the file's header.
     - { path: volumes/director-panel/data/config.yaml, source_path: configs/dune-admin.yaml, manage: always }
     # The game's own settings files (see settings: above), copied into
@@ -1583,6 +1581,11 @@ config:
       set: { "/Script/DuneSandbox.UserServerCustomSettings/DifficultyLevel": Custom }
     - { path: usersettings/UserGame.ini, parser: ini, manage: patch }
     - { path: usersettings/UserEngine.ini, parser: ini, manage: patch }
+
+migrations:
+  # 0.7.x's experimental single extra Sietch; a cluster member per Sietch
+  # replaces it (0.8.0).
+  - drop: sietches
 
 stop:
   # Confirmed from real deployment: SIGTERM with a long timeout, not a
@@ -1618,6 +1621,8 @@ backup:
 # connecting to the database with the config.yaml this seed writes.
 # Not yet seen: the game reading the settings: block's files (0.7.0) -- the
 # path is the one run.sh links in, but no setting has been seen taking effect.
+# 0.7.1 proved a second Sietch (dimension 1, partition 1001) listed in game;
+# 0.8.0's cluster members (ADR-228) are not yet seen running.
 # The director logs "Missing required environment variable for IGWO": IGWO is
 # Funcom's Kubernetes API, used to scale map servers, and community Docker
 # deployments run without it.

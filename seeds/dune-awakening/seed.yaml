@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.6.5"
+version: "0.7.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -782,10 +782,708 @@ variables:
     default: ""
     editable: true
 
-# No settings: block yet. Every configurable value confirmed so far reaches
-# a command line or an env var shared by more than one container, which is
-# what a variable is for -- nothing found yet is genuinely single-file,
-# single-key game configuration in the way settings: exists to express.
+# The game's own configuration, written into the three files Funcom's setup
+# copies into Saved/UserSettings (scripts/setup/config in the depot, and
+# battlegroup.sh apply-default-usersettings). The map server's run.sh links
+# Saved/UserSettings in as Unreal's Linux config directory, so these are the
+# files it reads. Every key, range and default here is from Funcom's own
+# copies of them; the files are patched, so anything else in them survives.
+# Funcom: "Settings in these config files will be applied to every server in
+# the battlegroup." Here that is the primary map server, the one mounting
+# Saved; the optional Overmap and Arrakeen maps run on their own defaults.
+groups:
+  - { name: "Harvesting and crafting" }
+  - { name: "Combat" }
+  - { name: "Experience and Landsraad" }
+  - { name: "Survival" }
+  - { name: "Sandstorms and sandworms" }
+  - { name: "Building" }
+  - { name: "PvP" }
+  - { name: "Sandworm threat", description: "How quickly each action draws a sandworm. Higher values make it breach and attack sooner.", collapsed: true }
+
+settings:
+  - name: sietch_name
+    group: Sietch
+    label: Sietch name
+    description: >-
+      The name players see for this Sietch in the server list. Blank keeps the
+      game's own. No ' | or " characters, which Funcom's setup refuses.
+    default: ""
+    optional: true
+    forbidden_chars: "'|\""
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/Bgd.ServerDisplayName", if: { name: sietch_name, not_equals: "" } }
+
+  # ---- Harvesting and crafting -------------------------------------------
+  - name: mining_output
+    group: "Harvesting and crafting"
+    label: "Mining output"
+    description: "Resources per harvest, on foot. Higher gives more."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/Dune.GlobalMiningOutputMultiplier" }
+  - name: vehicle_mining_output
+    group: "Harvesting and crafting"
+    label: "Vehicle mining output"
+    description: "Resources per harvest from vehicles."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/Dune.GlobalVehicleMiningOutputMultiplier" }
+  - name: pvp_resource_multiplier
+    group: "Harvesting and crafting"
+    label: "PvP zone resource bonus"
+    description: "Extra resources gathered in PvP security zones."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "2.5"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/SecurityZones.PvpResourceMultiplier" }
+  - name: resource_respawn
+    group: "Harvesting and crafting"
+    label: "Resource respawn speed"
+    description: "Higher makes resources respawn sooner."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/ResourceRespawnSpeed" }
+  - name: loot_respawn
+    group: "Harvesting and crafting"
+    label: "Loot respawn time"
+    description: "Higher makes loot chests take longer to come back."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/LootRespawnSpeed" }
+  - name: water_extraction_rate
+    group: "Harvesting and crafting"
+    label: "Water extraction time"
+    description: "Higher makes water extraction take longer."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/WaterExtractionRate" }
+  - name: crafting_cost
+    group: "Harvesting and crafting"
+    label: "Crafting cost"
+    description: "0 removes crafting costs."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/CraftingCost" }
+  - name: crafting_time
+    group: "Harvesting and crafting"
+    label: "Crafting and refining time"
+    description: "0 makes crafting and refining instant."
+    type: number
+    min: 0
+    max: 5
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/CraftingTimeMultiplier" }
+  - name: fuel_burn
+    group: "Harvesting and crafting"
+    label: "Fuel burn time"
+    description: "0 removes fuel burn."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/FuelBurnTimeMultiplier" }
+  - name: inventory_volume
+    group: "Harvesting and crafting"
+    label: "Inventory volume"
+    description: "Higher lets players carry more."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/InventoryVolumeMultiplier" }
+  - name: item_durability_drain
+    group: "Harvesting and crafting"
+    label: "Item durability loss"
+    description: "0 means items never wear out."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/ItemDurabilityDrainMultiplier" }
+  - name: item_max_durability_loss
+    group: "Harvesting and crafting"
+    label: "Items lose maximum durability"
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/bEnableItemMaxDurabilityLoss" }
+  - name: item_deterioration_interval
+    group: "Harvesting and crafting"
+    label: "Item deterioration interval (seconds)"
+    description: "How often items deteriorate. 0 turns deterioration off."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/DeteriorationSystem.ItemDeteriorationConstants/UpdateRateInSeconds" }
+  - name: vehicle_durability_damage
+    group: "Harvesting and crafting"
+    label: "Vehicle durability damage"
+    description: "0 turns vehicle durability damage off."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/dw.VehicleDurabilityDamageMultiplier" }
+  # ---- Combat ------------------------------------------------------------
+  - name: player_damage_to_player
+    group: "Combat"
+    label: "Player damage to players"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerDamageToPlayer" }
+  - name: player_damage_to_npc
+    group: "Combat"
+    label: "Player damage to NPCs"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerDamageToNPC" }
+  - name: player_damage_to_vehicle
+    group: "Combat"
+    label: "Player damage to vehicles"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerDamageToVehicle" }
+  - name: pvp_damage_structures
+    group: "Combat"
+    label: "Player damage to unshielded bases"
+    description: "0 means structures take no PvP damage."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PVPDamageStructures" }
+  - name: npc_health
+    group: "Combat"
+    label: "NPC health"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/NPCHealth" }
+  - name: npc_damage_to_player
+    group: "Combat"
+    label: "NPC damage to players"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/NPCDamageToPlayer" }
+  - name: npc_damage_to_npc
+    group: "Combat"
+    label: "NPC damage to NPCs"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/NPCDamageToNPC" }
+  - name: npc_respawn
+    group: "Combat"
+    label: "NPC respawn speed"
+    description: "Higher makes NPCs respawn sooner."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/NPCRespawnMultiplier" }
+  - name: player_stamina_drain
+    group: "Combat"
+    label: "Stamina drain"
+    description: "Higher drains stamina faster."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerStaminaDrain" }
+  - name: player_shield_absorption
+    group: "Combat"
+    label: "Player shield absorption"
+    description: "Higher makes player shields last longer."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerShieldDamageAbsorptionMultiplier" }
+  - name: npc_shield_absorption
+    group: "Combat"
+    label: "NPC shield absorption"
+    description: "Higher makes NPC shields last longer."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/NPCShieldDamageAbsorptionMultiplier" }
+  # ---- Experience and Landsraad ------------------------------------------
+  - name: global_xp
+    group: "Experience and Landsraad"
+    label: "Experience (all sources)"
+    description: "0 means no experience is gained."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/GlobalXpMultiplier" }
+  - name: combat_xp
+    group: "Experience and Landsraad"
+    label: "Combat experience"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/CombatXp" }
+  - name: gathering_xp
+    group: "Experience and Landsraad"
+    label: "Gathering experience"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/GatheringXp" }
+  - name: mission_xp
+    group: "Experience and Landsraad"
+    label: "Mission experience"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/MissionXp" }
+  - name: intel_points
+    group: "Experience and Landsraad"
+    label: "Intel points gained"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/IntelPointsGainMultiplier" }
+  - name: landsraad_contribution
+    group: "Experience and Landsraad"
+    label: "Landsraad contribution"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/LandsraadContributionMultiplier" }
+  - name: landsraad_specialization_xp
+    group: "Experience and Landsraad"
+    label: "Landsraad specialization experience"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/LandsraadSpecializationXpMultiplier" }
+  - name: landsraad_faction_standing
+    group: "Experience and Landsraad"
+    label: "Landsraad faction standing"
+    description: "0 means faction standing never changes."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/LandsraadFactionStandingMultiplier" }
+  # ---- Survival ----------------------------------------------------------
+  - name: heat_buildup
+    group: "Survival"
+    label: "Heat buildup"
+    description: "0 turns heat buildup off."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/HeatBuildupRate" }
+  - name: thirst
+    group: "Survival"
+    label: "Thirst"
+    description: "0 turns thirst off."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/ThirstMultiplier" }
+  - name: drop_equipment_on_death
+    group: "Survival"
+    label: "Dropped on death"
+    type: select
+    options:
+      - { value: "Default", label: "Default" }
+      - { value: "All", label: "Everything" }
+      - { value: "Backpack", label: "Backpack only" }
+      - { value: "None", label: "Nothing" }
+    default: "Default"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/DropEquipmentOnDeath" }
+  - name: player_death_loot
+    group: "Survival"
+    label: "Who can loot a dead player"
+    type: select
+    options:
+      - { value: "DependsOnSecurityZone", label: "Depends on the security zone" }
+      - { value: "NeverAllowOtherPlayers", label: "Never other players" }
+      - { value: "AlwaysAllowOtherPlayers", label: "Always other players" }
+    default: "DependsOnSecurityZone"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerDeathLootRule" }
+  # ---- Sandstorms and sandworms ------------------------------------------
+  - name: sandstorms
+    group: "Sandstorms and sandworms"
+    label: "Sandstorms"
+    type: bool
+    true_value: "1"
+    false_value: "0"
+    default: "1"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/Sandstorm.Enabled" }
+  - name: sandstorm_treasure
+    group: "Sandstorms and sandworms"
+    label: "Sandstorm treasure"
+    description: "Treasure uncovered by sandstorms."
+    type: bool
+    true_value: "1"
+    false_value: "0"
+    default: "1"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/Sandstorm.Treasure.Enabled" }
+  - name: coriolis_storm
+    group: "Sandstorms and sandworms"
+    label: "Coriolis storm"
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandStormConfig/m_bCoriolisAutoSpawnEnabled" }
+  - name: dynamic_building_damage
+    group: "Sandstorms and sandworms"
+    label: "Environmental damage to buildings"
+    description: "Whether sandstorms, decay and the like can damage buildings."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/bAllowDynamicBuildingDamage" }
+  - name: sandworms
+    group: "Sandstorms and sandworms"
+    label: "Sandworms"
+    type: bool
+    true_value: "1"
+    false_value: "0"
+    default: "1"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/sandworm.dune.Enabled" }
+  - name: sandworm_consequences
+    group: "Sandstorms and sandworms"
+    label: "Lost to a sandworm"
+    type: select
+    options:
+      - { value: "Default", label: "Default" }
+      - { value: "All", label: "Everything" }
+      - { value: "Backpack", label: "Backpack only" }
+      - { value: "None", label: "Nothing" }
+    default: "All"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/SandwormConsequences" }
+  - name: sandworm_danger_zones
+    group: "Sandstorms and sandworms"
+    label: "Sandworm danger zones"
+    description: "Areas where a sandworm can attack."
+    type: bool
+    true_value: "true"
+    false_value: "false"
+    default: "true"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/Sandworm.SandwormDangerZonesEnabled" }
+  - name: sandworm_vehicle_collision
+    group: "Sandstorms and sandworms"
+    label: "Sandworms push and damage vehicles"
+    type: bool
+    true_value: "true"
+    false_value: "false"
+    default: "false"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/Vehicle.SandwormCollisionInteraction" }
+  - name: sandworm_invulnerability_on_exit
+    group: "Sandstorms and sandworms"
+    label: "Sandworm grace after leaving a vehicle (seconds)"
+    type: number
+    min: 0
+    max: 86400
+    step: 1
+    default: "900"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/Vehicle.SandwormInvulnerabilitySecondsOnExit" }
+  - name: sandworm_invulnerability_on_restart
+    group: "Sandstorms and sandworms"
+    label: "Sandworm grace after a server restart (seconds)"
+    type: number
+    min: 0
+    max: 86400
+    step: 1
+    default: "7200"
+    to: { file: saved/UserSettings/UserEngine.ini, key: "ConsoleVariables/Vehicle.SandwormInvulnerabilitySecondsOnServerRestart" }
+  # ---- Building ----------------------------------------------------------
+  - name: building_cost
+    group: "Building"
+    label: "Building cost"
+    description: "0 removes building costs."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/BuildingCostMultiplier" }
+  - name: building_piece_limit
+    group: "Building"
+    label: "Building piece limit"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/BuildingPieceLimitMultiplier" }
+  - name: building_infinite_stability
+    group: "Building"
+    label: "Infinite building stability"
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "False"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/bBuildingInfiniteStability" }
+  - name: building_restrictions
+    group: "Building"
+    label: "Enforce no-build zones"
+    description: "Off lets players build in what are normally no-build zones."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/bIsBuildingRestrictionsEnabled" }
+  - name: building_limits
+    group: "Building"
+    label: "Building limits"
+    description: "Off removes the caps on structure categories and the global buildable limit. Funcom notes players' game clients need the same setting."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.BuildingSettings/m_bBuildingRestrictionLimitsEnabled" }
+  - name: landclaim_segments
+    group: "Building"
+    label: "Land claim extension segments"
+    description: "Funcom notes players' game clients need the same setting."
+    type: number
+    min: 0
+    max: 100
+    step: 1
+    default: "6"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.BuildingSettings/m_MaxNumLandclaimSegments" }
+  - name: blueprint_extensions
+    group: "Building"
+    label: "Land claim expansions"
+    type: number
+    min: 0
+    max: 100
+    step: 1
+    default: "4"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.BuildingSettings/m_BuildingBlueprintMaxExtensions" }
+  - name: base_backup_extensions
+    group: "Building"
+    label: "Base backup expansions"
+    type: number
+    min: 0
+    max: 100
+    step: 1
+    default: "8"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.BuildingSettings/m_BaseBackupMaxExtensions" }
+  - name: base_backup_hours
+    group: "Building"
+    label: "Base backup window (hours)"
+    description: "How long after a base was built or last backed up its sub-fief console can still back it up."
+    type: number
+    min: 0
+    max: 720
+    step: 1
+    default: "16"
+    to: { file: saved/UserSettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/BaseBackupToolTimeRestriction" }
+  # ---- PvP ---------------------------------------------------------------
+  - name: pvp_all_partitions
+    group: "PvP"
+    label: "PvP everywhere"
+    description: "Allows PvP on every map, whatever the map's own setting."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "False"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.PvpPveSettings/m_bShouldForceEnablePvpOnAllPartitions" }
+  - name: security_zones
+    group: "PvP"
+    label: "Security zones"
+    description: "Off allows PvP and abilities everywhere."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SecurityZonesSubsystem/m_bAreSecurityZonesEnabled" }
+  # ---- Sandworm threat ---------------------------------------------------
+  - name: threat_spice_pickup
+    group: "Sandworm threat"
+    label: "Picking up spice"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "10.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/HarvestSpicePickupThreatUnit" }
+  - name: threat_spice_coalesce
+    group: "Sandworm threat"
+    label: "Spice coalescing"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "10.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/HarvestSpiceCoalesceThreatUnit" }
+  - name: threat_flour_sand_pickup
+    group: "Sandworm threat"
+    label: "Picking up flour sand"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "10.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/HarvestFlourSandPickupThreatUnit" }
+  - name: threat_flour_sand_coalesce
+    group: "Sandworm threat"
+    label: "Flour sand coalescing"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "10.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/HarvestFlourSandCoalesceThreatUnit" }
+  - name: threat_walking
+    group: "Sandworm threat"
+    label: "Walking (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "15.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/WalkingThreatPerSec" }
+  - name: threat_crouching
+    group: "Sandworm threat"
+    label: "Crouching (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "15.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/CrouchingThreatPerSec" }
+  - name: threat_running
+    group: "Sandworm threat"
+    label: "Running (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "20.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/RunningThreatPerSec" }
+  - name: threat_sprinting
+    group: "Sandworm threat"
+    label: "Sprinting (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "20.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/SprintingThreatPerSec" }
+  - name: threat_hyper_sprinting
+    group: "Sandworm threat"
+    label: "Hyper-sprinting (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "90.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/HyperSprintingThreatPerSec" }
+  - name: threat_dashing
+    group: "Sandworm threat"
+    label: "Dashing (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "90.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/DashingThreatPerSec" }
+  - name: threat_suspending
+    group: "Sandworm threat"
+    label: "Suspensor use (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "200.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/SuspendingThreatPerSec" }
+  - name: threat_drumsand
+    group: "Sandworm threat"
+    label: "Drum sand (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "200.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/DrumsandThreatPerSec" }
+  - name: threat_shielding
+    group: "Sandworm threat"
+    label: "Shield use (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "500.0"
+    to: { file: saved/UserSettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/ShieldingThreatPerSec" }
 
 # Files Funcom's Kubernetes operators would otherwise have mounted into each
 # service. Sidecar volumes live under the server's own directory at
@@ -802,6 +1500,17 @@ config:
     - { path: volumes/partitions/ygg/director.ini, source_path: configs/director.ini, manage: always }
     # Imported by dune-admin once, into an empty store; see the file's header.
     - { path: volumes/director-panel/data/config.yaml, source_path: configs/dune-admin.yaml, manage: always }
+    # The game's own settings files (see settings: above). Patched rather than
+    # written whole, so a key edited by hand on the Files tab that no setting
+    # names survives; importable, so such an edit can be adopted. Custom is
+    # what makes the game apply UserServerCustomSettings.ini at all.
+    - path: saved/UserSettings/UserServerCustomSettings.ini
+      parser: ini
+      manage: patch
+      importable: true
+      set: { "/Script/DuneSandbox.UserServerCustomSettings/DifficultyLevel": Custom }
+    - { path: saved/UserSettings/UserGame.ini, parser: ini, manage: patch, importable: true }
+    - { path: saved/UserSettings/UserEngine.ini, parser: ini, manage: patch, importable: true }
 
 stop:
   # Confirmed from real deployment: SIGTERM with a long timeout, not a
@@ -833,9 +1542,10 @@ backup:
 #   - FLS accepts the director for sh-<HostId>-<six letters> and refuses a
 #     suffix with a digit
 #
-# Not yet seen: a player connecting; the map servers getting past partition
-# loading with the director initialised; dune-admin connecting to the
-# database with the config.yaml this seed writes (from 0.6.4).
+# Since then (0.6.3 to 0.6.5): a player connecting and playing; dune-admin
+# connecting to the database with the config.yaml this seed writes.
+# Not yet seen: the game reading the settings: block's files (0.7.0) -- the
+# path is the one run.sh links in, but no setting has been seen taking effect.
 # The director logs "Missing required environment variable for IGWO": IGWO is
 # Funcom's Kubernetes API, used to scale map servers, and community Docker
 # deployments run without it.

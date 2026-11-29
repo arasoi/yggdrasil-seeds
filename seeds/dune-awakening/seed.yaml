@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.7.0"
+version: "0.7.1"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -329,6 +329,7 @@ containers:
       PGDATABASE: "{{.Vars.db_name}}"
       DUNE_WORLD_TEMPLATE: /game/scripts/setup/templates/world-template.yaml
       DUNE_SEED_DIRECTOR_INI: /ygg/director.ini
+      DUNE_SIETCHES: "{{.Vars.sietches}}"
     volumes:
       - { from: ygg, to: /ygg }
 
@@ -567,6 +568,55 @@ containers:
   # allocated port pair, matching PartitionIndex 2 and 3 in a real
   # deployment.
 
+  - role: sietch-2
+    name: Sietch 2
+    description: >-
+      EXPERIMENTAL. A second Sietch: another copy of the Hagga Basin
+      (Survival_1, dimension 1) with its own map server, the way Funcom's
+      battlegroup editor adds one. Needs "Sietches" set to 2 as well, which
+      creates its partition. Shares everything else in the battlegroup. The
+      game names it Alraab. Settings from the Settings page reach the first
+      Sietch only.
+    optional: true
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
+    depends_on:
+      - { role: partitions, condition: completed }
+      - { role: game, condition: started }
+    # Same flags as the first Sietch's, with partition 1001 (sync_partitions.py's
+    # SIETCH_PARTITION_BASE + 1), its own ports, and its own Saved directory,
+    # as each Sietch has in Funcom's setup and in DASH's.
+    command: >-
+      sh -c 'POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      /Game/Dune/Maps/Arrakis/SOC_1/Survival_1
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
+      -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
+      -RMQGameTlsEnabled=true
+      {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "sietch2-port"}} -IGWPort={{index .Ports "sietch2-igw"}}
+      -MultiHome=$POD_IP
+      -PartitionIndex=1001
+    volumes:
+      - { from: saved, to: /home/dune/server/DuneSandbox/Saved }
+    env:
+      WORLD_NAME: "{{.Vars.world_name}}"
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice .ServerID 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
+    ports:
+      - { name: sietch2-port, protocol: udp, default: 7780, kind: other }
+      - { name: sietch2-igw, protocol: udp, default: 7891, kind: other }
+
   - role: overmap
     name: Overmap
     description: >-
@@ -698,6 +748,20 @@ variables:
     description: The save/world identifier, shown to players.
     default: World
     editable: true
+
+  - name: sietches
+    label: Sietches
+    description: >-
+      EXPERIMENTAL. How many Sietches (copies of the Hagga Basin) the
+      battlegroup lists. 2 adds the partition the optional Sietch 2 add-on
+      runs; turn that add-on on with it. Going back to 1 blocks the second
+      Sietch's partition without deleting what was built there.
+    type: select
+    default: "1"
+    editable: true
+    options:
+      - { value: "1", label: "1" }
+      - { value: "2", label: "2" }
 
   - name: battlegroup_id
     label: Battlegroup ID (override)

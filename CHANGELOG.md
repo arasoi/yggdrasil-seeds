@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-11-29 (2)
+
+- **dune-awakening 0.7.1**: experimental second Sietch. Set "Sietches" to 2 and turn on the Sietch 2 add-on to run another copy of the Hagga Basin in the same battlegroup, with its own map server and ports.
+
 ## 2026-11-29
 
 - **dune-awakening 0.7.0**: server settings. Rates (mining, crafting, experience, Landsraad), combat, survival, sandstorms and sandworms, building and PvP, plus the Sietch's name, are now on the server's Settings page, written into the game's own UserSettings files from Funcom's templates. Defaults match Funcom's, so nothing changes until you change a setting.

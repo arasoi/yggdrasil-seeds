@@ -9,7 +9,7 @@ release notes.
 
 ## 2026-11-29 (2)
 
-- **dune-awakening 0.7.1**: experimental second Sietch. Set "Sietches" to 2 and turn on the Sietch 2 add-on to run another copy of the Hagga Basin in the same battlegroup, with its own map server and ports.
+- **dune-awakening 0.7.1**: fixes 0.7.0's rebuild failing with "permission denied" (the map server takes ownership of its Saved folder, so the settings files are now kept beside it and copied in at start). Also an experimental second Sietch. Set "Sietches" to 2 and turn on the Sietch 2 add-on to run another copy of the Hagga Basin in the same battlegroup, with its own map server and ports.
 
 ## 2026-11-29
 

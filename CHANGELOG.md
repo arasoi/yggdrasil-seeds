@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-11-29 (3)
+
+- **dune-awakening 0.8.0**: one server per Sietch. Put a battlegroup's servers in a cluster: the first is the host and runs everything the battlegroup shares plus the first Sietch, each later one adds a Sietch with its own name, password, settings, console and players. Needs Yggdrasil 0.89 and agents at protocol 22. Replaces 0.7.1's experimental Sietch 2 add-on.
+
 ## 2026-11-29 (2)
 
 - **dune-awakening 0.7.1**: fixes 0.7.0's rebuild failing with "permission denied" (the map server takes ownership of its Saved folder, so the settings files are now kept beside it and copied in at start). Also an experimental second Sietch. Set "Sietches" to 2 and turn on the Sietch 2 add-on to run another copy of the Hagga Basin in the same battlegroup, with its own map server and ports.

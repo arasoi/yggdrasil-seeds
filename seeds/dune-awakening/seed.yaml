@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.8.0"
+version: "0.9.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -143,7 +143,23 @@ cluster:
     - text-router
     - overmap
     - arrakeen
+    - harko-village
+    - deep-desert
     - director-panel
+  # The maps every Sietch's players travel to, shown on the cluster's page
+  # beside the Sietches (ADR-229).
+  shared_servers:
+    - arrakeen
+    - harko-village
+    - deep-desert
+  # Funcom's director starts the battlegroup's other 30 maps (dungeons, story
+  # and faction instances) on demand through its Kubernetes operator. Their
+  # ports are held on the host now; nothing starts them yet (ADR-229).
+  on_demand:
+    servers: 30
+    ports:
+      - { name: map-port, protocol: udp }
+      - { name: map-igw, protocol: udp }
 
 # ---------------------------------------------------------------------------
 # HOW THIS SEED MIRRORS FUNCOM'S OWN SETUP
@@ -619,17 +635,14 @@ containers:
       # whose exact job is still unclear.
       - { name: game-igw, protocol: udp, default: 7888, kind: other }
 
-  # --- Optional additional map partitions ---------------------------------
+  # --- The battlegroup's shared maps ---------------------------------------
   #
-  # A real self-hosted battlegroup can run a farm of up to 30 map partitions
-  # (the overmap, individual Sietch/social-hub zones, and repeated Survival
-  # dimensions), started and stopped dynamically by the director service
-  # above. This platform's pod model is a fixed container set per seed, not
-  # a runtime-elastic one -- so real autoscaling is out of scope, and these
-  # two are declared as ordinary optional addon containers instead: a small,
-  # fixed ceiling an operator can turn on, each its own independently
-  # allocated port pair, matching PartitionIndex 2 and 3 in a real
-  # deployment.
+  # Funcom's template lists 35 map partitions. The Overmap runs permanently;
+  # Arrakeen, Harko Village and the Deep Desert are what every Sietch's
+  # players travel to, so they run permanently here too, on the host, each
+  # with its own port pair and its template partition (2, 3, 4 and 8). The
+  # other 30 are started on demand by the director in Funcom's own setup;
+  # see cluster.on_demand.
 
   - role: overmap
     name: Overmap
@@ -637,7 +650,6 @@ containers:
       The Dune: Awakening meta-map above individual Sietch/social-hub zones.
       Whether a battlegroup actually needs this running for ordinary play,
       or only for cross-zone travel, is not yet confirmed.
-    optional: true
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
     depends_on:
       - { role: game, condition: started }
@@ -677,7 +689,6 @@ containers:
   - role: arrakeen
     name: Arrakeen
     description: The Arrakeen social hub -- a fixed, named map zone rather than a repeated Survival dimension.
-    optional: true
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
     depends_on:
       - { role: game, condition: started }
@@ -713,6 +724,84 @@ containers:
     ports:
       - { name: arrakeen-port, protocol: udp, default: 7779, kind: other }
       - { name: arrakeen-igw, protocol: udp, default: 7890, kind: other }
+
+  - role: harko-village
+    name: Harko Village
+    description: The Harko Village social hub, the Harkonnen counterpart to the Atreides hub.
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
+    depends_on:
+      - { role: game, condition: started }
+    command: >-
+      sh -c 'POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      /Game/Dune/Maps/SocialHubs/HarkoVillage/SH_HarkoVillage.SH_HarkoVillage
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
+      -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
+      -RMQGameTlsEnabled=true
+      {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "harko-port"}} -IGWPort={{index .Ports "harko-igw"}}
+      -MultiHome=$POD_IP
+      -PartitionIndex=4
+    env:
+      WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
+    ports:
+      - { name: harko-port, protocol: udp, default: 7780, kind: other }
+      - { name: harko-igw, protocol: udp, default: 7891, kind: other }
+
+  - role: deep-desert
+    name: Deep Desert
+    description: The Deep Desert, the shared PvP map beyond the Hagga Basin.
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
+    depends_on:
+      - { role: game, condition: started }
+    command: >-
+      sh -c 'POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      /Game/Dune/Maps/Arrakis/DeepDesert_1/DeepDesert_1.DeepDesert_1
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
+      -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
+      -RMQGameTlsEnabled=true
+      {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "deep-desert-port"}} -IGWPort={{index .Ports "deep-desert-igw"}}
+      -MultiHome=$POD_IP
+      -PartitionIndex=8
+    env:
+      WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
+    ports:
+      - { name: deep-desert-port, protocol: udp, default: 7781, kind: other }
+      - { name: deep-desert-igw, protocol: udp, default: 7892, kind: other }
 
   # --- Operator UI addons --------------------------------------------------
 
@@ -857,7 +946,8 @@ variables:
 # Funcom's own copies of them.
 # Funcom: "Settings in these config files will be applied to every server in
 # the battlegroup." Here that is the primary map server, the one mounting
-# Saved; the optional Overmap and Arrakeen maps run on their own defaults.
+# Saved; the shared maps (Overmap, Arrakeen, Harko Village, Deep Desert) run
+# on their own defaults.
 groups:
   - { name: "Harvesting and crafting" }
   - { name: "Combat" }
@@ -1622,7 +1712,9 @@ backup:
 # Not yet seen: the game reading the settings: block's files (0.7.0) -- the
 # path is the one run.sh links in, but no setting has been seen taking effect.
 # 0.7.1 proved a second Sietch (dimension 1, partition 1001) listed in game;
-# 0.8.0's cluster members (ADR-228) are not yet seen running.
+# 0.8.0's cluster members (ADR-228) are seen running: both Sietches listed and
+# joinable in game. Not yet seen: Harko Village and the Deep Desert (0.9.0)
+# reachable in game from a Sietch.
 # The director logs "Missing required environment variable for IGWO": IGWO is
 # Funcom's Kubernetes API, used to scale map servers, and community Docker
 # deployments run without it.

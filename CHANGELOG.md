@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-11-29 (4)
+
+- **dune-awakening 0.9.0**: Arrakeen, Harko Village and the Deep Desert run permanently on the battlegroup's host and show on the cluster's page beside the Sietches; the Overmap and Arrakeen are no longer optional. Ports for the 30 maps Funcom's director starts on demand are reserved on the host (60 ports); nothing starts them yet. Needs Yggdrasil 0.90.
+
 ## 2026-11-29 (3)
 
 - **dune-awakening 0.8.0**: one server per Sietch. Put a battlegroup's servers in a cluster: the first is the host and runs everything the battlegroup shares plus the first Sietch, each later one adds a Sietch with its own name, password, settings, console and players. Needs Yggdrasil 0.89 and agents at protocol 22. Replaces 0.7.1's experimental Sietch 2 add-on.

@@ -15,6 +15,14 @@ It only inserts partitions that are missing, keyed by the template's own ids
 (the map servers are started with -PartitionIndex=<id>), and never touches a
 row that exists: a row's server assignment belongs to the director. A row
 whose map disagrees with the template is reported, not rewritten.
+
+Extra Sietches: each further Sietch is another dimension of Survival_1, a row
+copying dimension 0's partition definition, the way Funcom's battlegroup editor
+and the DASH project's sietches.sh add one. DUNE_SIETCHES is how many there
+are; Sietch N (dimension N-1) gets partition id SIETCH_PARTITION_BASE + N - 1,
+fixed so the seed can start its map server with that -PartitionIndex. A
+dimension beyond the count is blocked rather than deleted, so its players'
+data stays. Labels (the Sietch's name) are left to the game's own defaults.
 """
 
 import json
@@ -121,6 +129,39 @@ def check_director_ini(template_text):
         )
 
 
+# Sietch N's partition id is this plus N - 1: well above any id in Funcom's
+# template, so neither can take the other's.
+SIETCH_PARTITION_BASE = 1000
+
+
+def sync_sietches(cur, wanted):
+    """Ensure Survival_1 dimensions 1..wanted-1 exist, and block any beyond."""
+    cur.execute(
+        "SELECT partition_definition::text FROM world_partition"
+        " WHERE map = 'Survival_1' AND dimension_index = 0 ORDER BY partition_id LIMIT 1"
+    )
+    row = cur.fetchone()
+    if row is None:
+        print("no Survival_1 dimension 0 partition; extra Sietches skipped")
+        return
+    added = 0
+    for dimension in range(1, wanted):
+        cur.execute(
+            "INSERT INTO world_partition"
+            " (partition_id, map, partition_definition, dimension_index, blocked)"
+            " VALUES (%s, 'Survival_1', %s::jsonb, %s, false)"
+            " ON CONFLICT (partition_id) DO NOTHING",
+            (SIETCH_PARTITION_BASE + dimension, row[0], dimension),
+        )
+        added += cur.rowcount
+    cur.execute(
+        "UPDATE world_partition SET blocked = (dimension_index >= %s)"
+        " WHERE map = 'Survival_1' AND dimension_index >= 1",
+        (wanted,),
+    )
+    print("sietches: %d wanted, %d partition(s) added" % (wanted, added))
+
+
 def number(value, default):
     """A template coordinate as an int when it is whole, else a float."""
     if value in (None, ""):
@@ -181,6 +222,7 @@ def main():
                 ),
             )
             added += cur.rowcount
+        sync_sietches(cur, max(1, int(os.environ.get("DUNE_SIETCHES") or "1")))
         cur.execute(
             "SELECT setval(pg_get_serial_sequence('world_partition', 'partition_id'),"
             " GREATEST((SELECT max(partition_id) FROM world_partition), 1))"

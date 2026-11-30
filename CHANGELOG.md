@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-11-30
+
+- **dune-awakening 0.10.2**: the IGWO probe experiment answers as an operator would: a battlegroup whose 30 on-demand maps each have a scale resource, logging whenever the director asks for one to be started or stopped (nothing is started). The director keeps its own database login when an operator answers. Still off by default.
+
 ## 2026-11-29 (6)
 
 - **dune-awakening 0.10.1**: an experiment, off by default: an optional IGWO probe add-on and an igwo_probe switch that point the director at a stand-in for Funcom's Kubernetes operator and log what it asks for, toward starting the on-demand maps.

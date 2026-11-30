@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.9.0"
+version: "0.10.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -132,6 +132,15 @@ cluster:
   # Required by the format; nothing in this game reads a shared directory.
   mount: /cluster
   network: shared
+  # The services run on a server of their own (ADR-230), "<cluster>
+  # services", with the director as its pod's primary: nothing reaches the
+  # director by name (the database and brokers are reached as postgres,
+  # game-rmq and admin-rmq), and a pod's primary is named primary. Every
+  # Sietch, the first included, then runs only its own map server, so one
+  # restarts or rebuilds without taking the battlegroup down. A battlegroup
+  # made before this keeps its services on its host until converted from
+  # the cluster's page.
+  services_primary: director
   services:
     - postgres
     - admin-rmq
@@ -1714,7 +1723,8 @@ backup:
 # 0.7.1 proved a second Sietch (dimension 1, partition 1001) listed in game;
 # 0.8.0's cluster members (ADR-228) are seen running: both Sietches listed and
 # joinable in game. Not yet seen: Harko Village and the Deep Desert (0.9.0)
-# reachable in game from a Sietch.
+# reachable in game from a Sietch, or a converted battlegroup (0.10.0) with
+# its services on their own server.
 # The director logs "Missing required environment variable for IGWO": IGWO is
 # Funcom's Kubernetes API, used to scale map servers, and community Docker
 # deployments run without it.

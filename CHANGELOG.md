@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-11-29 (5)
+
+- **dune-awakening 0.10.0**: a battlegroup's services (database, brokers, director, gateway, chat, shared maps) run on a server of their own, so each Sietch, the first included, can be restarted or rebuilt without taking the battlegroup down. A new cluster creates "<cluster> services" itself; an existing one keeps its services on its host until converted from the cluster's page. Needs Yggdrasil 0.91.
+
 ## 2026-11-29 (4)
 
 - **dune-awakening 0.9.0**: Arrakeen, Harko Village and the Deep Desert run permanently on the battlegroup's host and show on the cluster's page beside the Sietches; the Overmap and Arrakeen are no longer optional. Ports for the 30 maps Funcom's director starts on demand are reserved on the host (60 ports); nothing starts them yet. Needs Yggdrasil 0.90.

@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-11-29 (6)
+
+- **dune-awakening 0.10.1**: an experiment, off by default: an optional IGWO probe add-on and an igwo_probe switch that point the director at a stand-in for Funcom's Kubernetes operator and log what it asks for, toward starting the on-demand maps.
+
 ## 2026-11-29 (5)
 
 - **dune-awakening 0.10.0**: a battlegroup's services (database, brokers, director, gateway, chat, shared maps) run on a server of their own, so each Sietch, the first included, can be restarted or rebuilt without taking the battlegroup down. A new cluster creates "<cluster> services" itself; an existing one keeps its services on its host until converted from the cluster's page. Needs Yggdrasil 0.91.

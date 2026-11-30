@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.10.0"
+version: "0.10.1"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -155,6 +155,7 @@ cluster:
     - harko-village
     - deep-desert
     - director-panel
+    - igwo-probe
   # The maps every Sietch's players travel to, shown on the cluster's page
   # beside the Sietches (ADR-229).
   shared_servers:
@@ -514,6 +515,13 @@ containers:
       BATTLEGROUP_REGION_NAME: "{{.Vars.region}}"
       HOST_DATACENTER_ID: "{{.Vars.datacenter_id}}"
       HOST_DATACENTER_IP_ADDRESS: "{{.NodeAddress}}"
+      # An experiment (0.10.1, the igwo_probe variable): point the director at
+      # the igwo-probe add-on as if it were Funcom's Kubernetes operator, to
+      # log what it asks for. Empty, as by default, the director finds no
+      # operator, as it always has.
+      KUBERNETES_SERVICE_HOST: '{{if eq .Vars.igwo_probe "true"}}igwo-probe{{end}}'
+      KUBERNETES_SERVICE_PORT: '{{if eq .Vars.igwo_probe "true"}}443{{end}}'
+      KUBERNETES_SERVICE_PATH: '{{if eq .Vars.igwo_probe "true"}}/etc/app/conf.d/igwo{{end}}'
 
   - role: text-router
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-text-router:2181988-0-shipping", loaded: true }
@@ -812,6 +820,28 @@ containers:
       - { name: deep-desert-port, protocol: udp, default: 7781, kind: other }
       - { name: deep-desert-igw, protocol: udp, default: 7892, kind: other }
 
+  # --- Experiments -----------------------------------------------------------
+
+  - role: igwo-probe
+    name: IGWO probe
+    description: >-
+      An experiment: answers the director as Funcom's Kubernetes operator
+      (IGWO) would, from an empty cluster, and logs every request to its
+      console and to requests.jsonl in its data volume, to learn what a
+      replacement that starts the on-demand maps must answer. Its certificate
+      is copied to the director's conf/igwo/ca.crt, with a token file, before
+      the igwo_probe variable points the director at it. Off by default.
+    optional: true
+    image: { base: linux }
+    command: >-
+      sh -c 'set -e;
+      command -v python3 >/dev/null || { apt-get update -qq && apt-get install -y -qq python3 >/dev/null; };
+      [ -f /data/tls.crt ] || openssl req -x509 -newkey rsa:2048 -nodes -keyout /data/tls.key -out /data/tls.crt -days 30 -subj /CN=igwo-probe -addext subjectAltName=DNS:igwo-probe;
+      exec python3 /ygg/igwo_probe.py'
+    volumes:
+      - { from: data, to: /data }
+      - { from: ygg, to: /ygg }
+
   # --- Operator UI addons --------------------------------------------------
 
   - role: director-panel
@@ -855,6 +885,19 @@ containers:
       port: director-web
 
 variables:
+  - name: igwo_probe
+    group: Experiments
+    label: Point the director at the IGWO probe
+    description: >-
+      An experiment (0.10.1). Needs the IGWO probe add-on running and its
+      certificate copied to the director's conf/igwo folder first. Off, the
+      director runs as it always has.
+    type: bool
+    true_value: "true"
+    false_value: "false"
+    default: "false"
+    editable: true
+
   - name: world_name
     label: World name
     description: The save/world identifier, shown to players.
@@ -1666,6 +1709,7 @@ config:
     - { path: volumes/partitions/ygg/sync_partitions.py, source_path: configs/sync_partitions.py, manage: always }
     - { path: volumes/partitions/ygg/director.ini, source_path: configs/director.ini, manage: always }
     - { path: volumes/sietch/ygg/register_sietch.py, source_path: configs/register_sietch.py, manage: always }
+    - { path: volumes/igwo-probe/ygg/igwo_probe.py, source_path: configs/igwo_probe.py, manage: always }
     # Imported by dune-admin once, into an empty store; see the file's header.
     - { path: volumes/director-panel/data/config.yaml, source_path: configs/dune-admin.yaml, manage: always }
     # The game's own settings files (see settings: above), copied into

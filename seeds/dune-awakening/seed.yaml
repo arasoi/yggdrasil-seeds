@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.11.0"
+version: "0.12.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -1829,11 +1829,17 @@ tools:
         description: >-
           Puts one stack in the character's backpack. Only while the character
           is offline: for an online one nothing changes (0 rows). The item is the
-          game's template id (as View inventory lists them), and the backpack's
-          size limits are not checked.
+          game's template id (as View inventory lists them), suggested from the
+          items already in the world as you type; an id nobody owns yet can still
+          be typed. The backpack's size limits are not checked.
         row: true
         inputs:
-          - { name: template, label: Item template id, default: "", forbidden_chars: " " }
+          # A combo over the Items in the world list, not a select: the list is
+          # only what exists now, and an item nobody owns has no row in it. It
+          # needs Yggdrasil 0.96 (options_from); an older control plane skips
+          # this whole seed.
+          - { name: template, label: Item template id, type: combo, default: "", forbidden_chars: " ",
+              options_from: { tool: items, value: template, hint: seen } }
           - { name: quantity, label: Quantity, type: number, min: 1, max: 10000, step: 1, default: "1" }
           - { name: quality, label: Quality, type: number, min: 0, max: 5, step: 1, default: "0" }
         confirm: "Give {{.Inputs.quantity}} × {{.Inputs.template}} to {{.Row.name}}?"
@@ -1846,6 +1852,22 @@ tools:
           where inv.actor_id = :row.pawn::bigint and inv.inventory_type = 0
           and ps.online_status = 'Offline' and length(:template::text) > 0
           limit 1
+  - id: items
+    name: Items in the world
+    description: >-
+      Every item template id in any inventory on the battlegroup, with how many
+      stacks and how many items. Give item suggests these as you type.
+    list:
+      sql: >-
+        select template_id as template, count(*) as stacks,
+        sum(stack_size) as quantity,
+        sum(stack_size)::text || ' in the world' as seen
+        from dune.items group by template_id order by template_id
+      columns:
+        - { name: template, label: Item }
+        - { name: stacks, label: Stacks }
+        - { name: quantity, label: Items }
+        - { name: seen, hidden: true }
 
 # ---------------------------------------------------------------------------
 # What has been seen working, and what has not

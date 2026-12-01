@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-01
+
+- **dune-awakening 0.12.0**: Give item suggests item template ids as you type, taken from the items already in the world, and a new Items in the world tool lists them with their counts. An id nobody owns yet can still be typed. Needs Yggdrasil 0.96; an older control plane cannot load this version.
+
 ## 2026-11-30 (3)
 
 - **palworld 1.4.0**: RCON tools on the server's Tools tab: players online with Kick and Ban, and Broadcast, Save world, Server info and Unban. Needs Enable RCON and an admin password. Needs Yggdrasil 0.92.

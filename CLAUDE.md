@@ -74,6 +74,9 @@ without them shows as a striped placeholder card on every operator's fleet page.
 - Never leave the top-level `icon:` emoji as the final state (setting it together
   with `branding.icon` is a validation error, so adding real art means deleting
   the emoji).
+- Run `bash scripts/check-artwork.sh` before opening the PR. CI runs the same
+  script and refuses to publish a catalog if any seed is missing artwork, so
+  skipping this only moves the failure to the merge.
 - Check that all three files exist and are real images. Where to find them,
   including Steam's current hashed asset paths, is in `docs/authoring.md`,
   "Branding"; the PR checklist is in `docs/contributing.md`.

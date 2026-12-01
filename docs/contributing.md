@@ -72,7 +72,9 @@ never started a server is a hypothesis. See [testing.md](testing.md).
 - [ ] `stop` shuts the game down cleanly, and the world survived a restart
 
 **Branding** — required for every seed, not optional polish. See
-[authoring.md](authoring.md#branding) for where to find these.
+[authoring.md](authoring.md#branding) for where to find these. CI enforces the
+first two items (`scripts/check-artwork.sh`, which you can run locally); the
+last two are a judgement only a reviewer can make.
 
 - [ ] `branding.icon` is set — never the top-level `icon:` emoji, which is a
       placeholder for a seed that has not been finished, not an

@@ -217,7 +217,7 @@ settings:
 # and this project's own rule is to write a log pattern only after watching
 # real output, never guessed from documentation. txAdmin's own HTTP port
 # accepting a connection is a reasonable first cut; revisit with a real
-# readiness line once this has actually booted.
+# readiness line once this has actually booted.
 logs:
   # The FXServer build, shown as the server's game version (ADR-198).
   # txAdmin prints it on every start; seen live against this seed's pinned

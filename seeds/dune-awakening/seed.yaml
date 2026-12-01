@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.10.2"
+version: "0.11.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -1755,6 +1755,97 @@ connect:
 
 backup:
   include: [saved]
+
+# The battlegroup's characters, managed through the game's own database
+# (ADR-231: Yggdrasil 0.92). The database is one of the cluster's services,
+# so these appear on the cluster's Tools tab and the services server's, and
+# run against the database the whole battlegroup shares.
+#
+# A character has two ids: currency hangs off its player controller, its
+# inventories off its pawn. Solari go through the game's own
+# adjust_player_virtual_currency_balance, which adds a delta (so a running
+# server's own changes are never overwritten) and logs the change; the
+# server reads a wallet at login, so a character sees a grant after logging
+# in again. Items are written into the backpack only while the character is
+# offline, the way dune-admin's database path does: a running server holds
+# an online character's inventory and would save over it.
+tools:
+  - id: characters
+    name: Characters
+    description: Every character on the battlegroup, with its Solari.
+    list:
+      sql: >-
+        select ps.player_controller_id as id, ps.player_pawn_id as pawn,
+        ps.character_name as name, ps.online_status::text as status,
+        ps.last_login_time as last_login, coalesce(b.balance, 0) as solari
+        from dune.player_state ps
+        left join dune.player_virtual_currency_balances b
+        on b.player_controller_id = ps.player_controller_id and b.currency_id = 'Solaris'
+        order by ps.character_name
+      key: id
+      columns:
+        - { name: id, hidden: true }
+        - { name: pawn, hidden: true }
+        - { name: name, label: Character }
+        - { name: status, label: Status }
+        - { name: solari, label: Solari }
+        - { name: last_login, label: Last login }
+    actions:
+      - id: grant-solari
+        name: Grant Solari
+        description: >-
+          Added to the character's wallet at once. A character that is online
+          sees it after logging in again.
+        row: true
+        inputs:
+          - { name: amount, label: Amount, type: number, min: 1, max: 1000000000, step: 1, default: "100000" }
+        confirm: "Grant {{.Inputs.amount}} Solari to {{.Row.name}}?"
+        sql: >-
+          select dune.adjust_player_virtual_currency_balance(:row.id::bigint, 'Solaris', :amount::bigint)
+          as new_balance
+      - id: remove-solari
+        name: Remove Solari
+        description: Taken from the character's wallet, never below zero.
+        row: true
+        danger: true
+        inputs:
+          - { name: amount, label: Amount, type: number, min: 1, max: 1000000000, step: 1, default: "100000" }
+        confirm: "Take up to {{.Inputs.amount}} Solari from {{.Row.name}}?"
+        sql: >-
+          select dune.adjust_player_virtual_currency_balance(:row.id::bigint, 'Solaris',
+          -least(:amount::bigint, coalesce((select balance from dune.player_virtual_currency_balances
+          where player_controller_id = :row.id::bigint and currency_id = 'Solaris'), 0)))
+          as new_balance
+      - id: inventory
+        name: View inventory
+        row: true
+        sql: >-
+          select i.template_id as item, i.stack_size as quantity, i.quality_level as quality
+          from dune.items i join dune.inventories inv on inv.id = i.inventory_id
+          where inv.actor_id = :row.pawn::bigint and inv.inventory_type = 0
+          order by i.template_id
+      - id: give-item
+        name: Give item
+        description: >-
+          Puts one stack in the character's backpack. Only while the character
+          is offline: for an online one nothing changes (0 rows). The item is the
+          game's template id (as View inventory lists them), and the backpack's
+          size limits are not checked.
+        row: true
+        inputs:
+          - { name: template, label: Item template id, default: "", forbidden_chars: " " }
+          - { name: quantity, label: Quantity, type: number, min: 1, max: 10000, step: 1, default: "1" }
+          - { name: quality, label: Quality, type: number, min: 0, max: 5, step: 1, default: "0" }
+        confirm: "Give {{.Inputs.quantity}} × {{.Inputs.template}} to {{.Row.name}}?"
+        sql: >-
+          insert into dune.items (inventory_id, stack_size, position_index, template_id, quality_level, stats)
+          select inv.id, :quantity::bigint,
+          coalesce((select max(i.position_index) + 1 from dune.items i where i.inventory_id = inv.id), 0),
+          :template, :quality::bigint, '{}'::jsonb
+          from dune.inventories inv join dune.player_state ps on ps.player_pawn_id = inv.actor_id
+          where inv.actor_id = :row.pawn::bigint and inv.inventory_type = 0
+          and ps.online_status = 'Offline' and length(:template::text) > 0
+          limit 1
 
 # ---------------------------------------------------------------------------
 # What has been seen working, and what has not

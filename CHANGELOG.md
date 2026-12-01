@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-11-30 (2)
+
+- **dune-awakening 0.11.0**: a Characters tool on the battlegroup's Tools tab: every character with its status and Solari, and per character Grant Solari, Remove Solari, View inventory and Give item (offline characters only). Needs Yggdrasil 0.92.
+
 ## 2026-11-30
 
 - **dune-awakening 0.10.2**: the IGWO probe experiment answers as an operator would: a battlegroup whose 30 on-demand maps each have a scale resource, logging whenever the director asks for one to be started or stopped (nothing is started). The director keeps its own database login when an operator answers. Still off by default.

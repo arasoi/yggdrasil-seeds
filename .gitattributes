@@ -1,0 +1,10 @@
+# Seeds are authored on more than one OS, and a CRLF seed.yaml has already
+# slipped in once (fivem, from a Windows checkout). Keep the repository LF.
+* text=auto eol=lf
+
+# Artwork and other binaries are never rewritten.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary

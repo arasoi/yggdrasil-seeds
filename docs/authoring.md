@@ -326,6 +326,10 @@ or `.svg`, whichever the source actually is. **Setting both the top-level
 finishing a seed's branding means deleting the emoji, not layering a real
 icon on top of it.
 
+CI enforces this: `scripts/check-artwork.sh` fails the publish unless every
+bundle names all three, each a non-empty image file (checked by content, not
+extension). Run `bash scripts/check-artwork.sh` while authoring.
+
 ### Finding real art
 
 **A Steam-distributed game** almost always has usable art on Steam's own CDN,

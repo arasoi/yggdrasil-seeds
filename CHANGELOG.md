@@ -7,6 +7,11 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-11-30 (3)
+
+- **palworld 1.4.0**: RCON tools on the server's Tools tab: players online with Kick and Ban, and Broadcast, Save world, Server info and Unban. Needs Enable RCON and an admin password. Needs Yggdrasil 0.92.
+- **ark-survival-ascended 5.11.0**, **ark-survival-evolved 1.7.0**: RCON tools on the server's Tools tab: players online with Kick and Ban, and Send chat, Broadcast, Save world, Set time of day, Unban and Wipe wild dinos. Needs Yggdrasil 0.92.
+
 ## 2026-11-30 (2)
 
 - **dune-awakening 0.11.0**: a Characters tool on the battlegroup's Tools tab: every character with its status and Solari, and per character Grant Solari, Remove Solari, View inventory and Give item (offline characters only). Needs Yggdrasil 0.92.

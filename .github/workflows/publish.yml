@@ -95,6 +95,15 @@ jobs:
         # that would have failed on somebody's control plane instead.
         run: ./ygg-seed validate seeds
 
+      - name: Check every seed ships its artwork
+        # A gate, because nothing else is: the loader accepts a seed with no
+        # branding at all, so a seed without art would publish and then show as
+        # a striped placeholder card on every operator's fleet page. Reads the
+        # bundles directly rather than through ygg-seed, so it does not depend
+        # on which packer version was downloaded. Run it locally the same way:
+        # bash scripts/check-artwork.sh
+        run: bash scripts/check-artwork.sh seeds
+
       - name: Lint every bundle
         # Advice, never a gate: these are rules the loader deliberately does not
         # enforce, because it is applied to bundles older releases wrote. A

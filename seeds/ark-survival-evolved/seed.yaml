@@ -5,7 +5,7 @@ description: >
   Dedicated server for the original ARK: Survival Evolved. Several maps can
   share one copy of the game files and a cluster volume, so players keep
   their characters and items when they travel between maps.
-version: "1.6.0"
+version: "1.7.0"
 
 # icon is the store's own portrait capsule (library_600x900.jpg) for the same
 # base-game app id above; the top-level icon: emoji is gone, since a seed may
@@ -2133,3 +2133,71 @@ logs:
 
 backup:
   include: [saved, config]
+
+# Admin tools over RCON (ADR-231: Yggdrasil 0.92), on the server's Tools tab,
+# through the same RCON the stop above uses. RCON listens only while an admin
+# password is set. Written from ARK's documented admin commands; ListPlayers'
+# "N. Name, ID" lines are not yet seen against a real server here.
+rcon:
+  port: rcon
+  password: "{{.Vars.admin_password}}"
+
+tools:
+  - id: players
+    name: Players online
+    description: Who is on the server now.
+    list:
+      rcon: ListPlayers
+      pattern: '^\s*(?P<number>\d+)\.\s+(?P<name>.+),\s+(?P<id>\S+)\s*$'
+      key: id
+      columns:
+        - { name: name, label: Player }
+        - { name: id, label: Steam ID }
+    actions:
+      - id: kick
+        name: Kick
+        row: true
+        confirm: "Kick {{.Row.name}}?"
+        rcon: "KickPlayer {{.Row.id}}"
+      - id: ban
+        name: Ban
+        row: true
+        danger: true
+        confirm: "Ban {{.Row.name}}? They cannot rejoin until unbanned."
+        rcon: "BanPlayer {{.Row.id}}"
+  - id: server
+    name: Server
+    description: Messages, saves and the world, sent over RCON.
+    actions:
+      - id: chat
+        name: Send chat
+        description: Posted in chat as the server.
+        inputs:
+          - { name: message, label: Message, default: "" }
+        rcon: "ServerChat {{.Inputs.message}}"
+      - id: broadcast
+        name: Broadcast
+        description: Shown in the middle of every player's screen.
+        inputs:
+          - { name: message, label: Message, default: "" }
+        rcon: "Broadcast {{.Inputs.message}}"
+      - id: save
+        name: Save world
+        rcon: SaveWorld
+      - id: time
+        name: Set time of day
+        inputs:
+          - { name: time, label: Time, description: "24-hour, as hh:mm.", default: "12:00", forbidden_chars: " ,;" }
+        rcon: "SetTimeOfDay {{.Inputs.time}}"
+      - id: unban
+        name: Unban a player
+        inputs:
+          - { name: id, label: Steam ID, description: "The player's SteamID64, as Players online lists it.", default: "", forbidden_chars: " ,;" }
+        confirm: "Unban {{.Inputs.id}}?"
+        rcon: "UnbanPlayer {{.Inputs.id}}"
+      - id: wipe-wild-dinos
+        name: Wipe wild dinos
+        description: Destroys every wild creature; the game respawns them fresh.
+        danger: true
+        confirm: "Destroy every wild dino on this map?"
+        rcon: DestroyWildDinos

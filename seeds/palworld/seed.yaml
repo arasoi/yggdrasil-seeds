@@ -4,7 +4,7 @@ name: Palworld
 description: >
   Open-world survival and creature collection. Players catch and deploy Pals to
   fight, build and automate, alone or with up to 31 others on one server.
-version: "1.3.1"
+version: "1.4.0"
 
 # The base game's own Steam listing — distinct from 2394010, the dedicated
 # server tool app installed below. icon is the store's own portrait capsule
@@ -1663,3 +1663,62 @@ variables:
       bAllowEnhanceStat_WorkSpeed.
     default: "True"
     editable: true
+
+# Admin tools over RCON (ADR-231: Yggdrasil 0.92), on the server's Tools tab.
+# RCON is off by default: they need Enable RCON and an admin password (both
+# under Remote access and Server), and a rebuild for the game to listen.
+# Written from Palworld's documented RCON commands; the ShowPlayers format
+# (a header, then name,playeruid,steamid) and KickPlayer/BanPlayer taking
+# steam_<id> are not yet seen against a real server here.
+rcon:
+  port: rcon
+  password: "{{.Vars.admin_password}}"
+
+tools:
+  - id: players
+    name: Players online
+    description: Who is on the server now. Needs RCON turned on.
+    list:
+      rcon: ShowPlayers
+      pattern: '^(?P<name>[^,]*),(?P<uid>[^,]*),(?:steam_)?(?P<steamid>\d+)\s*$'
+      key: steamid
+      columns:
+        - { name: name, label: Player }
+        - { name: steamid, label: Steam ID }
+        - { name: uid, hidden: true }
+    actions:
+      - id: kick
+        name: Kick
+        row: true
+        confirm: "Kick {{.Row.name}}?"
+        rcon: "KickPlayer steam_{{.Row.steamid}}"
+      - id: ban
+        name: Ban
+        row: true
+        danger: true
+        confirm: "Ban {{.Row.name}}? They cannot rejoin until unbanned."
+        rcon: "BanPlayer steam_{{.Row.steamid}}"
+  - id: server
+    name: Server
+    description: Messages and saves, sent over RCON.
+    actions:
+      - id: broadcast
+        name: Broadcast
+        description: >-
+          Shown to everyone online. Palworld's RCON cuts a broadcast at its first
+          space, so spaces are sent as underscores.
+        inputs:
+          - { name: message, label: Message, default: "" }
+        rcon: 'Broadcast {{tr " " "_" .Inputs.message}}'
+      - id: save
+        name: Save world
+        rcon: Save
+      - id: info
+        name: Server info
+        rcon: Info
+      - id: unban
+        name: Unban a player
+        inputs:
+          - { name: steamid, label: Steam ID, description: "The player's SteamID64.", default: "", forbidden_chars: " ,;" }
+        confirm: "Unban {{.Inputs.steamid}}?"
+        rcon: "UnBanPlayer steam_{{.Inputs.steamid}}"

@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-02
+
+- **ark-survival-ascended 5.12.0**: Mod ids and Passive mod ids (CurseForge ids, loaded and updated at start), and Map now accepts a typed name so a mod map can be run. New launch options: who can join (PC only, PC and Xbox, PC and PlayStation), allow list only, block single-player transfers, flyers in caves, no wild babies, save backups to keep, and the memory use that triggers a restart. All are off or unset by default, so existing servers start as before. The flag spellings come from the ARK wiki and have not been run against a live server.
+
 ## 2026-12-01
 
 - **dune-awakening 0.12.0**: Give item suggests item template ids as you type, taken from the items already in the world, and a new Items in the world tool lists them with their counts. An id nobody owns yet can still be typed. Needs Yggdrasil 0.96; an older control plane cannot load this version.

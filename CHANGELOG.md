@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-02 (2)
+
+- **ark-survival-ascended 5.13.0**: a server with Mod ids set no longer exits with code 3 on every start (the mods were downloaded into game files that are read-only). A cluster's maps now keep one shared copy of the mods, in the cluster's volume, and start one at a time so the first finishes downloading or updating them before the next starts; a server outside a cluster keeps its own. Mods are not backed up. Rebuild the servers to pick it up (the game is not downloaded again). Needs Yggdrasil 0.108; starting one at a time needs the node's agent updated too.
+
 ## 2026-12-02
 
 - **ark-survival-ascended 5.12.0**: Mod ids and Passive mod ids (CurseForge ids, loaded and updated at start), and Map now accepts a typed name so a mod map can be run. New launch options: who can join (PC only, PC and Xbox, PC and PlayStation), allow list only, block single-player transfers, flyers in caves, no wild babies, save backups to keep, and the memory use that triggers a restart. All are off or unset by default, so existing servers start as before. The flag spellings come from the ARK wiki and have not been run against a live server.

@@ -5,7 +5,7 @@ description: >
   Dedicated server for the original ARK: Survival Evolved. Several maps can
   share one copy of the game files and a cluster volume, so players keep
   their characters and items when they travel between maps.
-version: "1.7.0"
+version: "1.7.1"
 
 # icon is the store's own portrait capsule (library_600x900.jpg) for the same
 # base-game app id above; the top-level icon: emoji is gone, since a seed may
@@ -147,8 +147,8 @@ variables:
       - { value: LostIsland, label: Lost Island }
       - { value: Fjordur, label: Fjordur }
       - { value: Aquatica, label: Aquatica, description: Non-canonical 10th-anniversary DLC map. }
-  - { name: session_name, default: YggdrasilARK, editable: true, per_server: true }
-  - { name: max_players, default: "70", editable: true }
+  - { name: session_name, label: Session name, description: "The name players see in the server browser.", default: YggdrasilARK, editable: true, per_server: true }
+  - { name: max_players, label: Max players, description: "How many players can be on the server at once.", default: "70", editable: true }
   # RCON only actually binds its port when an admin password is set, the
   # same behaviour ASA's own seed already records against a live server;
   # not independently re-verified against ASE, but it is the same engine
@@ -162,7 +162,7 @@ variables:
   # its own value keeps it; a cluster member that was only inheriting the
   # old default now resolves to empty, which per the note above means RCON
   # does not bind and admin is off until an operator sets one.
-  - { name: admin_password, type: password, generate: password, editable: true }
+  - { name: admin_password, label: Admin password, description: "For RCON and the in-game admin commands. Generated when the server is created.", type: password, generate: password, editable: true }
   # Default is BattlEye ON (empty true_value -- no flag needed), matching
   # both Pelican's BATTLE_EYE=1 default and AMP's "Disable BattlEye"
   # defaulting unchecked for this game. Not independently verified end to

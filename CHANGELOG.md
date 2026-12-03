@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-03
+
+- **ark-survival-ascended 5.13.1**, **ark-survival-evolved 1.7.1**: Session name, Max players and Admin password show labels and a short description instead of their raw names. Nothing else changes; no rebuild needed.
+
 ## 2026-12-02 (2)
 
 - **ark-survival-ascended 5.13.0**: a server with Mod ids set no longer exits with code 3 on every start (the mods were downloaded into game files that are read-only). A cluster's maps now keep one shared copy of the mods, in the cluster's volume, and start one at a time so the first finishes downloading or updating them before the next starts; a server outside a cluster keeps its own. Mods are not backed up. Rebuild the servers to pick it up (the game is not downloaded again). Needs Yggdrasil 0.108; starting one at a time needs the node's agent updated too.

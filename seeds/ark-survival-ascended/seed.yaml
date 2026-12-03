@@ -5,7 +5,7 @@ description: >
   Dedicated server for ARK Survival Ascended. Several maps can share one copy
   of the game files and a cluster volume, so players keep their characters and
   items when they travel between maps.
-version: "5.12.0"
+version: "5.13.0"
 
 # The base game's own Steam listing — distinct from 2430930, the
 # SteamCMD-only dedicated-server tool app installed below, which has no
@@ -38,18 +38,28 @@ server:
   writable_paths:
     - { from: saved, to: /game/ShooterGame/Saved }
     - { from: config, to: /game/ShooterGame/Saved/Config }
-    # ARK's bundled CurseForge mod client writes here, inside the install
-    # rather than under Saved, and the install is mounted read-only. Without
-    # this the server initialises, prints its version, and then stops dead:
+    # ARK's bundled CurseForge mod client writes two directories inside the
+    # install rather than under Saved, and the install is mounted read-only:
+    # ModsUserData (its index, 83374/library.json) and Mods (the downloaded
+    # mods, Mods/83374/<mod>; 83374 is ASA's CurseForge game id). Without
+    # them writable it fails, for ModsUserData:
     #
     #     LogCFCore: Error: Unable to create a directory
     #       .../ShooterGame/Binaries/Win64/ShooterGame/ModsUserData/83374
     #
-    # and the log never advances again. Nothing says "crashed" -- the container
-    # keeps running and the readiness timeout eventually reports it up anyway,
-    # which is how this went unnoticed. Mounting a per-server directory over it
-    # lets the client write and start.
-    - { from: mods, to: /game/ShooterGame/Binaries/Win64/ShooterGame/ModsUserData }
+    # and for Mods, seen live on 5.12.0 with a mod list set, "Unable to create
+    # a directory .../ShooterGame/Mods/83374/.temp" and exit code 3 on every
+    # start.
+    #
+    # scope: cluster (Yggdrasil 0.108, ADR-240): a cluster's maps share one
+    # install and one mod list, so they share one copy of both, in the
+    # cluster's volume, and the index stays in step with the files it
+    # describes. cluster.serial_start below makes the members start one at a
+    # time, so the first finishes downloading or updating the mods before the
+    # next looks at them. A server outside a cluster gets its own. Not backed
+    # up: the server downloads them again from the mod list.
+    - { from: mods, to: /game/ShooterGame/Binaries/Win64/ShooterGame/ModsUserData, scope: cluster }
+    - { from: mod_files, to: /game/ShooterGame/Binaries/Win64/ShooterGame/Mods, scope: cluster }
     # HOME for the container's steam user. Everything Proton keeps per
     # server lives under here — the Wine prefix (compatdata), the native
     # steamclient.so ygg-proton stages into .steam/sdk64, and Proton's own
@@ -61,6 +71,10 @@ cluster:
   supported: true
   mount: /cluster
   args: ["-clusterid={{.ClusterID}}", "-ClusterDirOverride=/cluster"]
+  # One member starts at a time, the next once the previous is ready ("has
+  # successfully started!", which comes after the mod update), because they
+  # share the mods directories above (ADR-240).
+  serial_start: true
 
 containers:
   - role: game
@@ -193,13 +207,13 @@ containers:
       # falls back to Wine's stubbed Windows event log and dies with nothing
       # to read (ADR-047). Config is not listed separately: it is bind-mounted
       # nested under Saved, and chown -R crosses that mount boundary from the
-      # container's own view. mods is a sibling path under the read-only
-      # install root, not nested under Saved or cluster, so it needs its own
-      # entry -- without it, the exact CurseForge-client write failure the
+      # container's own view. mods and mod_files are sibling paths under the
+      # read-only install root, not nested under Saved or cluster, so each
+      # needs its own entry -- without it, the exact CurseForge-client write failure the
       # mods mount above exists to fix can still happen if this server's
       # writable directories land under a uid the steam user isn't remapped
       # to. Not yet hit live; added on inspection, not from an incident.
-      YGG_PROTON_CHOWN_DIRS: "/game/ShooterGame/Saved /game/ShooterGame/Binaries/Win64/ShooterGame/ModsUserData /cluster"
+      YGG_PROTON_CHOWN_DIRS: "/game/ShooterGame/Saved /game/ShooterGame/Binaries/Win64/ShooterGame/ModsUserData /game/ShooterGame/Binaries/Win64/ShooterGame/Mods /cluster"
       # Must end in the Steam app id — Proton's protonfixes parses it back
       # out of this path with a regex.
       STEAM_COMPAT_DATA_PATH: /home/steam/compatdata/2430930
@@ -326,7 +340,7 @@ variables:
   # Mods. ASA takes CurseForge project ids, comma-separated with no spaces, on
   # the command line (ark.wiki.gg/wiki/Server_configuration, read 2026-12-02);
   # the server downloads and updates them itself at every start, which is why
-  # the ModsUserData mount above exists. Steam Workshop ids are an ASE thing
+  # the shared ModsUserData and Mods mounts above exist. Steam Workshop ids are an ASE thing
   # and do nothing here.
   #
   # Not per_server: a cluster's maps normally share one mod list, and a

@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.16.0"
+version: "0.16.1"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -1938,9 +1938,9 @@ tools:
         case when f.map in ('Survival_1', 'PolarCap_1') then w.dimension_index end as ordinal,
         p.last_login_time as since,
         coalesce(ac."user", '') as fls,
-        coalesce((((a.transform).location).x + 800)::text, '') as spawn_x,
-        coalesce((((a.transform).location).y)::text, '') as spawn_y,
-        coalesce((((a.transform).location).z + 300)::text, '') as spawn_z
+        coalesce(round(((a.transform).location).x)::bigint::text, '') as spawn_x,
+        coalesce(round(((a.transform).location).y)::bigint::text, '') as spawn_y,
+        coalesce(round(((a.transform).location).z)::bigint::text, '') as spawn_z
         from dune.player_state p
         left join dune.farm_state f on f.server_id = p.server_id
         left join dune.world_partition w on w.server_id = p.server_id
@@ -1962,9 +1962,9 @@ tools:
       - id: spawn-vehicle
         name: Spawn vehicle
         description: >-
-          A vehicle beside the character, about eight metres off where the game
-          last saved them (a character that has just moved may find it behind
-          them).
+          A vehicle beside the character, about ten metres off where the game
+          last saved them (an ornithopter thirty, and lifted clear of the
+          ground). A character that has just moved may find it behind them.
         row: true
         inputs:
           - name: vehicle
@@ -1975,19 +1975,24 @@ tools:
               - { value: light-t4, label: "Ornithopter (Light), T4 Inventory" }
               - { value: light-t5, label: "Ornithopter (Light), T5 Boost" }
               - { value: light-t6, label: "Ornithopter (Light), T6 Combat" }
+              - { value: light-t6p, label: "Ornithopter (Light), T6 Polar" }
               - { value: medium-t5, label: "Ornithopter (Medium), T5 Inventory" }
               - { value: medium-t6, label: "Ornithopter (Medium), T6 Combat" }
+              - { value: medium-t6p, label: "Ornithopter (Medium), T6 Polar" }
               - { value: transport-t6, label: "Ornithopter (Transport), T6 Boost" }
+              - { value: transport-t6p, label: "Ornithopter (Transport), T6 Polar" }
               - { value: sandbike-t1, label: "Sandbike, T1 Extra seat" }
               - { value: sandbike-t2, label: "Sandbike, T2 Inventory" }
               - { value: sandbike-t3, label: "Sandbike, T3 Boost" }
               - { value: sandbike-t4, label: "Sandbike, T4 Scanner" }
               - { value: sandbike-t5, label: "Sandbike, T5" }
               - { value: sandbike-t6, label: "Sandbike, T6" }
+              - { value: sandbike-t6p, label: "Sandbike, T6 Polar" }
               - { value: buggy-t3, label: "Buggy, T3 Inventory" }
               - { value: buggy-t4, label: "Buggy, T4 Boost" }
               - { value: buggy-t5, label: "Buggy, T5 Mining" }
               - { value: buggy-t6, label: "Buggy, T6 Combat" }
+              - { value: buggy-t6p, label: "Buggy, T6 Polar" }
               - { value: treadwheel-t4, label: "Treadwheel, T4 Passenger" }
               - { value: treadwheel-t5, label: "Treadwheel, T5 Inventory" }
               - { value: treadwheel-t6, label: "Treadwheel, T6 Boost" }
@@ -1995,6 +2000,7 @@ tools:
               - { value: tank-fire, label: "Assault tank, T6 Flamethrower" }
               - { value: tank-dart, label: "Assault tank, T6 Dart launcher" }
               - { value: container, label: "Container vehicle" }
+              - { value: water-container, label: "Water container vehicle" }
           - { name: keep, label: Keep it (saved with the world), type: bool, true_value: "1", false_value: "0", default: "1" }
         confirm: "Spawn a {{.Inputs.vehicle}} beside {{.Row.player}}?"
         exec:
@@ -2003,57 +2009,40 @@ tools:
             - rabbitmqctl
             - eval
             - >-
-              {{- $v := index (dict "light-t4" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_LightOrnithopter_Choam.BP_LightOrnithopter_Choam_C"
-              "T4_Inventory") "light-t5" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_LightOrnithopter_Choam.BP_LightOrnithopter_Choam_C"
-              "T5_Boost") "light-t6" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_LightOrnithopter_Choam.BP_LightOrnithopter_Choam_C"
-              "T6_Combat") "medium-t5" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_MediumOrnithopter_CHOAM.BP_MediumOrnithopter_CHOAM_C"
-              "T5_Inventory") "medium-t6" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_MediumOrnithopter_CHOAM.BP_MediumOrnithopter_CHOAM_C"
-              "T6_Combat") "transport-t6" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_TransportOrnithopter_CHOAM.BP_TransportOrnithopter_CHOAM_C"
-              "T6_Boost") "sandbike-t1" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
-              "T1_ExtraSeat") "sandbike-t2" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
-              "T2_Inventory") "sandbike-t3" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
-              "T3_Boost") "sandbike-t4" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
-              "T4_Scanner") "sandbike-t5" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
-              "T5") "sandbike-t6" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
-              "T6") "buggy-t3" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Buggy_CHOAM.BP_Buggy_CHOAM_C"
-              "T3_Inventory") "buggy-t4" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Buggy_CHOAM.BP_Buggy_CHOAM_C"
-              "T4_Boost") "buggy-t5" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Buggy_CHOAM.BP_Buggy_CHOAM_C"
-              "T5_Mining") "buggy-t6" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Buggy_CHOAM.BP_Buggy_CHOAM_C"
-              "T6_Combat") "treadwheel-t4" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_TreadWheel.BP_TreadWheel_C"
-              "T4_Passenger") "treadwheel-t5" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_TreadWheel.BP_TreadWheel_C"
-              "T5_Inventory") "treadwheel-t6" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_TreadWheel.BP_TreadWheel_C"
-              "T6_Boost") "sandcrawler-t6" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_SandCrawler_CHOAM.BP_SandCrawler_CHOAM_C"
-              "T6_Harvesting") "tank-fire" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Tank_CHOAM.BP_Tank_CHOAM_C"
-              "T6_CombatFire") "tank-dart" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Tank_CHOAM.BP_Tank_CHOAM_C"
-              "T6_CombatDart") "container" (list
-              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_ContainerVehicle.BP_ContainerVehicle_C"
-              "Container")) .Inputs.vehicle -}} Outer = base64:decode(<<"{{b64 (json (dict "Version" 2
+              {{- $v := index (dict
+              "light-t4" (list "OrnithopterLight" "T4_Inventory" 3000 700)
+              "light-t5" (list "OrnithopterLight" "T5_Boost" 3000 700)
+              "light-t6" (list "OrnithopterLight" "T6_Combat" 3000 700)
+              "light-t6p" (list "OrnithopterLight" "T6_Polar" 3000 700)
+              "medium-t5" (list "OrnithopterMedium" "T5_Inventory" 3000 700)
+              "medium-t6" (list "OrnithopterMedium" "T6_Combat" 3000 700)
+              "medium-t6p" (list "OrnithopterMedium" "T6_Polar" 3000 700)
+              "transport-t6" (list "OrnithopterTransport" "T6_Boost" 3000 700)
+              "transport-t6p" (list "OrnithopterTransport" "T6_Polar" 3000 700)
+              "sandbike-t1" (list "Sandbike" "T1_ExtraSeat" 1000 200)
+              "sandbike-t2" (list "Sandbike" "T2_Inventory" 1000 200)
+              "sandbike-t3" (list "Sandbike" "T3_Boost" 1000 200)
+              "sandbike-t4" (list "Sandbike" "T4_Scanner" 1000 200)
+              "sandbike-t5" (list "Sandbike" "T5" 1000 200)
+              "sandbike-t6" (list "Sandbike" "T6" 1000 200)
+              "sandbike-t6p" (list "Sandbike" "T6_Polar" 1000 200)
+              "buggy-t3" (list "Buggy" "T3_Inventory" 1000 200)
+              "buggy-t4" (list "Buggy" "T4_Boost" 1000 200)
+              "buggy-t5" (list "Buggy" "T5_Mining" 1000 200)
+              "buggy-t6" (list "Buggy" "T6_Combat" 1000 200)
+              "buggy-t6p" (list "Buggy" "T6_Polar" 1000 200)
+              "treadwheel-t4" (list "TreadWheel" "T4_Passenger" 1000 200)
+              "treadwheel-t5" (list "TreadWheel" "T5_Inventory" 1000 200)
+              "treadwheel-t6" (list "TreadWheel" "T6_Boost" 1000 200)
+              "sandcrawler-t6" (list "Sandcrawler" "T6_Harvesting" 1000 200)
+              "tank-fire" (list "Tank" "T6_CombatFire" 1000 200)
+              "tank-dart" (list "Tank" "T6_CombatDart" 1000 200)
+              "container" (list "ContainerVehicle" "Container" 1000 200)
+              "water-container" (list "WaterContainerVehicle" "Container" 1000 200)) .Inputs.vehicle -}} Outer = base64:decode(<<"{{b64 (json (dict "Version" 2
               "AuthToken" "Nu6VmPWUMvdPMeB7qErr" "MessageContent" (json (dict "ServerCommand"
               "SpawnVehicleAt" "PlayerId" .Row.fls "ClassName" (index $v 0) "TemplateName" (index $v 1)
-              "X" (float .Row.spawn_x) "Y" (float .Row.spawn_y) "Z" (float .Row.spawn_z) "Persistent"
-              (float .Inputs.keep)))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>),
+              "X" (float (add .Row.spawn_x (index $v 2))) "Y" (float .Row.spawn_y) "Z" (float (add
+              .Row.spawn_z (index $v 3))) "Rotation" (float 0) "Persistent" (float .Inputs.keep)))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>),
               X = rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
               {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
               undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},

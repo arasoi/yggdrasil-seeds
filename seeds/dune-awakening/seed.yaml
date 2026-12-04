@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.13.0"
+version: "0.13.1"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -199,8 +199,10 @@ cluster:
 #     gateway's public broker address (the operator's "Public" queue mode).
 #
 # Image tags are pinned to the build the depot shipped (images/battlegroup/
-# version.txt: 2196818). A depot update that changes them needs this seed's
-# refs moved with it, or provisioning fails with "not present locally".
+# version.txt: 2196818). From yggdrasil 0.112, with an agent at protocol 24,
+# a container runs whatever tag its install actually loaded (ADR-243), so a
+# depot update that retags them needs no change here; the pinned tags are
+# what runs for an install an older agent made.
 # ---------------------------------------------------------------------------
 
 containers:
@@ -668,9 +670,8 @@ containers:
   # a cluster service, and runs in each Sietch's pod beside its map server.
   # The host's is the template's partition 38 (dimension 0); member N's is
   # dimension N, partition 2000 + N, which the sietch step registers.
-  # Like the shared maps it runs with the game's default settings: the
-  # settings files sit in the Sietch's own writable path, which only its
-  # primary mounts.
+  # It reads the Sietch's settings files from the Sietch's own writable path,
+  # mounted read-only (mount_writable, yggdrasil 0.111).
 
   - role: polar-sink
     name: Polar Sink
@@ -679,8 +680,11 @@ containers:
     depends_on:
       - { role: game, condition: started }
       - { role: sietch, condition: completed }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
     command: >-
-      sh -c 'POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
       /Game/Dune/Maps/Arrakis/PolarCap_1/PolarCap_1.PolarCap_1
       -FarmRegion={{shellquote .Vars.region}}
       -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
@@ -730,8 +734,11 @@ containers:
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: game, condition: started }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
     command: >-
-      sh -c 'POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
       /Game/Dune/Systems/Overmap/Overmap.Overmap
       -FarmRegion={{shellquote .Vars.region}}
       -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
@@ -769,8 +776,11 @@ containers:
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: game, condition: started }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
     command: >-
-      sh -c 'POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
       /Game/Dune/Maps/SocialHubs/Arrakeen/SH_Arrakeen.SH_Arrakeen
       -FarmRegion={{shellquote .Vars.region}}
       -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
@@ -808,8 +818,11 @@ containers:
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: game, condition: started }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
     command: >-
-      sh -c 'POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
       /Game/Dune/Maps/SocialHubs/HarkoVillage/SH_HarkoVillage.SH_HarkoVillage
       -FarmRegion={{shellquote .Vars.region}}
       -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
@@ -847,8 +860,11 @@ containers:
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: game, condition: started }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
     command: >-
-      sh -c 'POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
       /Game/Dune/Maps/Arrakis/DeepDesert_1/DeepDesert_1.DeepDesert_1
       -FarmRegion={{shellquote .Vars.region}}
       -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}

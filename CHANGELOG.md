@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-04 (3)
+
+- **dune-awakening 0.14.0**: A Battlegroup board on the battlegroup's Overview: every map server running (each Sietch's Hagga Basin and Polar Sink, the Overmap, the social hubs and the Deep Desert) with its partition, who is on it, whether it is up and the build it runs, refreshed every minute. It is also on the Tools tab. Needs Yggdrasil 0.113 to show on the Overview; an older control plane shows it on the Tools tab only.
+
 ## 2026-12-04 (2)
 
 - **dune-awakening 0.13.1**: The Polar Sink, the Overmap, Arrakeen, Harko Village and the Deep Desert now use the battlegroup's game settings instead of the game's defaults (they read the same settings files the Hagga Basin does). Rebuild all members to pick it up. Needs Yggdrasil 0.111; an older control plane runs them on defaults as before.

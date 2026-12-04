@@ -22,6 +22,14 @@ answers as a cluster whose operator scales the 30 on-demand maps:
     Nothing is started: this only records what the director asks for.
   - battlegroupdirectorstats/<name> PATCH: accepted.
 
+Since 0.17.0 it is what starts those maps. Every map with a replica wanted is
+a line of wanted.txt ("<map> <partition> <scale name>"), which the seed's
+wanted-maps tool reads and Yggdrasil follows with one map container each
+(yggdrasil ADR-247). The file is rewritten on every change and read back at
+start, so a restart of this add-on keeps the maps that were wanted. A map
+stops when the director scales it to zero, or when an operator releases it
+(GET /release?map=<map> on port 8080, which the tool's Stop action calls).
+
 The maps that always run (the Sietches, Overmap, Arrakeen, Harko Village, the
 Deep Desert) are deliberately absent: a partition the BattleGroup does not
 list is one the director leaves alone.
@@ -45,6 +53,7 @@ DATA = os.environ.get("PROBE_DATA", "/data")
 CERT = os.path.join(DATA, "tls.crt")
 KEY = os.path.join(DATA, "tls.key")
 LOG = os.path.join(DATA, "requests.jsonl")
+WANTED = os.path.join(DATA, "wanted.txt")
 MAX_BODY = 64 * 1024
 GROUP = "igw.funcom.com/v1"
 MAP_ANNOTATION = "igw.funcom.com/map-name"
@@ -117,6 +126,52 @@ def init_scales(battlegroup, namespace):
                          "annotations": {MAP_ANNOTATION: map_name}},
             "spec": {"replicas": 0, "partitions": [], "arguments": []},
         }
+
+
+def wanted_lines():
+    # Called with lock held.
+    out = []
+    for name, s in sorted(scales.items()):
+        if (s["spec"].get("replicas") or 0) > 0:
+            m = s["metadata"]["annotations"][MAP_ANNOTATION]
+            out.append("%s %d %s" % (m, ON_DEMAND[m], name))
+    return out
+
+
+def write_wanted():
+    # Called with lock held: the whole file, replaced at once, so a reader
+    # never sees half of it.
+    tmp = WANTED + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        for line in wanted_lines():
+            f.write(line + "\n")
+    os.replace(tmp, WANTED)
+
+
+def restore_wanted():
+    # Called with lock held, after init_scales.
+    try:
+        with open(WANTED, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except FileNotFoundError:
+        return
+    for line in lines:
+        parts = line.split()
+        if len(parts) == 3 and parts[2] in scales:
+            scales[parts[2]]["spec"]["replicas"] = 1
+            scales[parts[2]]["spec"]["partitions"] = [int(parts[1])]
+
+
+def release(map_name):
+    with lock:
+        for s in scales.values():
+            if s["metadata"]["annotations"][MAP_ANNOTATION] == map_name:
+                s["spec"]["replicas"] = 0
+                version[0] += 1
+                s["metadata"]["resourceVersion"] = str(version[0])
+                write_wanted()
+                return True
+    return False
 
 
 def battlegroup_object(name, namespace):
@@ -192,6 +247,8 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             if battlegroup and not scales:
                 init_scales(battlegroup, namespace or "funcom")
+                restore_wanted()
+                write_wanted()
         if plural == "battlegroups" and name and self.command == "GET":
             return 200, battlegroup_object(name, namespace), None
         if plural == "serversetscales" and not name and self.command == "GET":
@@ -217,6 +274,7 @@ class Handler(BaseHTTPRequestHandler):
                 version[0] += 1
                 s["metadata"]["resourceVersion"] = str(version[0])
                 out = copy.deepcopy(s)
+                write_wanted()
             event = {"t": now(), "scale": out["metadata"]["annotations"][MAP_ANNOTATION],
                      "name": name, "before": before, "after": out["spec"]}
             return 200, out, event
@@ -246,6 +304,16 @@ class CertHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path.startswith("/release?"):
+            from urllib.parse import parse_qs, urlsplit
+            m = (parse_qs(urlsplit(self.path).query).get("map") or [""])[0]
+            ok = m in ON_DEMAND and release(m)
+            if ok:
+                record({"t": now(), "released": m})
+            self.send_response(200 if ok else 404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path != "/ca.crt":
             self.send_response(404)
             self.end_headers()

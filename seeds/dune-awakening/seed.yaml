@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.16.1"
+version: "0.17.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -165,12 +165,17 @@ cluster:
   # Funcom's director starts the battlegroup's other 32 maps (dungeons, story
   # and faction instances; build 27097813 added The Facility and the
   # Shipwreck event) on demand through its Kubernetes operator. Their ports
-  # are held on the host now; nothing starts them yet (ADR-229).
+  # are held on the services server (ADR-229). With the IGWO probe answering
+  # the director, every map it asks for is a row of the wanted-maps tool,
+  # and Yggdrasil runs one copy of the map container per row (ADR-247).
   on_demand:
     servers: 32
     ports:
       - { name: map-port, protocol: udp }
       - { name: map-igw, protocol: udp }
+    container: map
+    wanted: wanted-maps
+    label: map
 
 # ---------------------------------------------------------------------------
 # HOW THIS SEED MIRRORS FUNCOM'S OWN SETUP
@@ -895,6 +900,52 @@ containers:
     ports:
       - { name: deep-desert-port, protocol: udp, default: 7781, kind: other }
       - { name: deep-desert-igw, protocol: udp, default: 7892, kind: other }
+
+
+  # --- Maps started on demand -------------------------------------------------
+  #
+  # A template (yggdrasil ADR-247): it runs nowhere on its own. The services
+  # server runs one copy per row of the wanted-maps tool, named map-<slot>, on
+  # that slot's on-demand ports, with the row's map and partition.
+
+  - role: map
+    name: Map started on demand
+    description: >-
+      One of the battlegroup's on-demand maps (a dungeon, a story or faction
+      instance, a testing station), started when the director asks for it.
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
+    command: >-
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      {{shellquote .Instance.map}}
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
+      -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
+      -RMQGameTlsEnabled=true
+      {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "map-port"}} -IGWPort={{index .Ports "map-igw"}}
+      -MultiHome=$POD_IP
+      -PartitionIndex={{.Instance.partition}}
+    env:
+      WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
 
   # --- Experiments -----------------------------------------------------------
 
@@ -2159,6 +2210,36 @@ tools:
   # published on the game broker. A shutdown warning is a countdown on every
   # player's screen; it stops nothing (schedule the restart itself on the
   # Schedule tab).
+  - id: wanted-maps
+    name: Maps started on demand
+    description: >-
+      The on-demand maps the director has asked for, each running in its own
+      container on the services server while it is listed. Needs the IGWO
+      probe add-on running and the director pointed at it.
+    list:
+      exec:
+        container: igwo-probe
+        command: [sh, -c, "cat /data/wanted.txt 2>/dev/null; true"]
+      pattern: '^(?P<map>\S+) (?P<partition>\d+) (?P<scale>\S+)$'
+      key: map
+      columns:
+        - { name: map, label: Map }
+        - { name: partition, label: Partition }
+        - { name: scale, hidden: true }
+    actions:
+      - id: stop-map
+        name: Stop map
+        description: Stops the map's container, as if the director had scaled it to zero.
+        row: true
+        confirm: "Stop {{.Row.map}}? Anyone on it is disconnected."
+        exec:
+          container: igwo-probe
+          command:
+            - python3
+            - -c
+            - "import sys, urllib.parse, urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/release?map=' + urllib.parse.quote(sys.argv[1]), timeout=10)"
+            - "{{.Row.map}}"
+
   - id: announcements
     name: Announcements
     description: Messages on every player's screen.

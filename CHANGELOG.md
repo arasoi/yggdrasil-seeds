@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-04 (2)
+
+- **dune-awakening 0.13.1**: The Polar Sink, the Overmap, Arrakeen, Harko Village and the Deep Desert now use the battlegroup's game settings instead of the game's defaults (they read the same settings files the Hagga Basin does). Rebuild all members to pick it up. Needs Yggdrasil 0.111; an older control plane runs them on defaults as before.
+
 ## 2026-12-04
 
 - **dune-awakening 0.13.0**: Runs Funcom's 1.6 build (27097813). The containers move to its 2196818 images, so a battlegroup updated to 1.6 no longer keeps running the 1.5 images. Every Sietch now also runs its own Polar Sink, the new frozen survival map, the way it runs its own Hagga Basin. New settings: Cold buildup, and one base limit for every map with Bases per player. Director config updated to Funcom's (The Facility and the Shipwreck event added as on-demand maps). Rebuild all members from the battlegroup's page to pick it up; the game is not downloaded again. The Polar Sink uses the game's default settings for now, like the shared maps.

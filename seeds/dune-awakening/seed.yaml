@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.13.1"
+version: "0.14.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -1872,6 +1872,41 @@ backup:
 # offline, the way dune-admin's database path does: a running server holds
 # an online character's inventory and would save over it.
 tools:
+  # The battlegroup's map servers as the game itself records them: every map
+  # server that has checked in (farm_state, one row per running server,
+  # written by the server) joined to the partition it runs (world_partition).
+  # A Polar Sink is named for the Sietch whose dimension it shares. Shown on
+  # the cluster's Overview, refreshed every minute (yggdrasil ADR-244).
+  - id: battlegroup
+    name: Battlegroup
+    description: The map servers running now, as the game records them, with who is on each.
+    list:
+      overview: true
+      sql: >-
+        select w.partition_id as partition,
+        case f.map when 'Survival_1' then 'Hagga Basin' when 'PolarCap_1' then 'Polar Sink'
+        when 'DeepDesert_1' then 'Deep Desert' when 'SH_Arrakeen' then 'Arrakeen'
+        when 'SH_HarkoVillage' then 'Harko Village' else f.map end as map,
+        case when f.map in ('Survival_1', 'PolarCap_1') then coalesce((select s.label
+        from dune.world_partition s where s.map = 'Survival_1'
+        and s.dimension_index = w.dimension_index order by s.partition_id limit 1), '')
+        else '' end as sietch,
+        f.connected_players as players,
+        case when f.alive then 'up' else 'down' end as state,
+        f.revision as build
+        from dune.farm_state f
+        left join dune.world_partition w on w.server_id = f.server_id
+        order by case f.map when 'Survival_1' then 0 when 'PolarCap_1' then 1 else 2 end,
+        w.dimension_index, w.partition_id
+      key: partition
+      columns:
+        - { name: map, label: Map }
+        - { name: sietch, label: Sietch }
+        - { name: players, label: Players }
+        - { name: state, label: State }
+        - { name: partition, label: Partition }
+        - { name: build, label: Build }
+
   - id: characters
     name: Characters
     description: Every character on the battlegroup, with its Solari.

@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-04 (6)
+
+- **dune-awakening 0.16.0**: Admin commands on the Players online tool, sent to the game the way dune-admin sends them and acting at once on an online character: spawn a vehicle beside them (every ornithopter, sandbike, buggy, treadwheel, sandcrawler and tank variant), give an item, refill water, set unspent skill points, kick, and reset progression. A new Announcements tool shows a message on every player's screen and starts or cancels a shutdown countdown. Needs Yggdrasil 0.115 and the services server's node agent updated to it; an older control plane skips the whole seed.
+
 ## 2026-12-04 (5)
 
 - **dune-awakening 0.15.1**: The Director tab (dune-admin) loads: its port now reaches the 8080 dune-admin listens on, where it reached an empty port and showed a blank page (a 502). Rebuild the services server to apply.

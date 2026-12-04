@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.15.1"
+version: "0.16.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -1917,9 +1917,17 @@ tools:
   # battlegroup (yggdrasil ADR-245). On a Sietch's Hagga Basin or Polar Sink
   # the dimension is the Sietch's cluster ordinal, which files the player
   # under that Sietch; anyone on a shared map is on the services server.
+  #
+  # Its actions are the game's own admin commands (yggdrasil ADR-246): a
+  # message published on the game broker's heartbeats exchange with the
+  # game backend as its sender, which the map server holding the player acts
+  # on at once. Published with rabbitmqctl eval inside game-rmq, the way
+  # dune-admin does (its AuthToken is the game's fixed one, not a secret of
+  # this battlegroup); every value typed reaches the message only through
+  # json and b64. fls is the account id those commands name a player by.
   - id: players-online
     name: Players online
-    description: Who is on the battlegroup now, and on which map.
+    description: Who is on the battlegroup now, and on which map; act on any of them in game.
     list:
       players: true
       sql: >-
@@ -1928,18 +1936,318 @@ tools:
         when 'DeepDesert_1' then 'Deep Desert' when 'SH_Arrakeen' then 'Arrakeen'
         when 'SH_HarkoVillage' then 'Harko Village' else coalesce(f.map, '') end as map,
         case when f.map in ('Survival_1', 'PolarCap_1') then w.dimension_index end as ordinal,
-        p.last_login_time as since
+        p.last_login_time as since,
+        coalesce(ac."user", '') as fls,
+        coalesce((((a.transform).location).x + 800)::text, '') as spawn_x,
+        coalesce((((a.transform).location).y)::text, '') as spawn_y,
+        coalesce((((a.transform).location).z + 300)::text, '') as spawn_z
         from dune.player_state p
         left join dune.farm_state f on f.server_id = p.server_id
         left join dune.world_partition w on w.server_id = p.server_id
+        left join dune.accounts ac on ac.id = p.account_id
+        left join dune.actors a on a.id = p.player_pawn_id
         where p.online_status = 'Online'
         order by p.character_name
-      key: player
+      key: fls
       columns:
         - { name: player, label: Character }
         - { name: map, label: Map }
         - { name: since, label: Logged in }
         - { name: ordinal, hidden: true }
+        - { name: fls, hidden: true }
+        - { name: spawn_x, hidden: true }
+        - { name: spawn_y, hidden: true }
+        - { name: spawn_z, hidden: true }
+    actions:
+      - id: spawn-vehicle
+        name: Spawn vehicle
+        description: >-
+          A vehicle beside the character, about eight metres off where the game
+          last saved them (a character that has just moved may find it behind
+          them).
+        row: true
+        inputs:
+          - name: vehicle
+            label: Vehicle
+            type: select
+            default: light-t6
+            options:
+              - { value: light-t4, label: "Ornithopter (Light), T4 Inventory" }
+              - { value: light-t5, label: "Ornithopter (Light), T5 Boost" }
+              - { value: light-t6, label: "Ornithopter (Light), T6 Combat" }
+              - { value: medium-t5, label: "Ornithopter (Medium), T5 Inventory" }
+              - { value: medium-t6, label: "Ornithopter (Medium), T6 Combat" }
+              - { value: transport-t6, label: "Ornithopter (Transport), T6 Boost" }
+              - { value: sandbike-t1, label: "Sandbike, T1 Extra seat" }
+              - { value: sandbike-t2, label: "Sandbike, T2 Inventory" }
+              - { value: sandbike-t3, label: "Sandbike, T3 Boost" }
+              - { value: sandbike-t4, label: "Sandbike, T4 Scanner" }
+              - { value: sandbike-t5, label: "Sandbike, T5" }
+              - { value: sandbike-t6, label: "Sandbike, T6" }
+              - { value: buggy-t3, label: "Buggy, T3 Inventory" }
+              - { value: buggy-t4, label: "Buggy, T4 Boost" }
+              - { value: buggy-t5, label: "Buggy, T5 Mining" }
+              - { value: buggy-t6, label: "Buggy, T6 Combat" }
+              - { value: treadwheel-t4, label: "Treadwheel, T4 Passenger" }
+              - { value: treadwheel-t5, label: "Treadwheel, T5 Inventory" }
+              - { value: treadwheel-t6, label: "Treadwheel, T6 Boost" }
+              - { value: sandcrawler-t6, label: "Sandcrawler, T6 Harvesting" }
+              - { value: tank-fire, label: "Assault tank, T6 Flamethrower" }
+              - { value: tank-dart, label: "Assault tank, T6 Dart launcher" }
+              - { value: container, label: "Container vehicle" }
+          - { name: keep, label: Keep it (saved with the world), type: bool, true_value: "1", false_value: "0", default: "1" }
+        confirm: "Spawn a {{.Inputs.vehicle}} beside {{.Row.player}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              {{- $v := index (dict "light-t4" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_LightOrnithopter_Choam.BP_LightOrnithopter_Choam_C"
+              "T4_Inventory") "light-t5" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_LightOrnithopter_Choam.BP_LightOrnithopter_Choam_C"
+              "T5_Boost") "light-t6" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_LightOrnithopter_Choam.BP_LightOrnithopter_Choam_C"
+              "T6_Combat") "medium-t5" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_MediumOrnithopter_CHOAM.BP_MediumOrnithopter_CHOAM_C"
+              "T5_Inventory") "medium-t6" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_MediumOrnithopter_CHOAM.BP_MediumOrnithopter_CHOAM_C"
+              "T6_Combat") "transport-t6" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/FlyingVehicles/BP_TransportOrnithopter_CHOAM.BP_TransportOrnithopter_CHOAM_C"
+              "T6_Boost") "sandbike-t1" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
+              "T1_ExtraSeat") "sandbike-t2" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
+              "T2_Inventory") "sandbike-t3" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
+              "T3_Boost") "sandbike-t4" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
+              "T4_Scanner") "sandbike-t5" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
+              "T5") "sandbike-t6" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Sandbike_CHOAM.BP_Sandbike_CHOAM_C"
+              "T6") "buggy-t3" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Buggy_CHOAM.BP_Buggy_CHOAM_C"
+              "T3_Inventory") "buggy-t4" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Buggy_CHOAM.BP_Buggy_CHOAM_C"
+              "T4_Boost") "buggy-t5" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Buggy_CHOAM.BP_Buggy_CHOAM_C"
+              "T5_Mining") "buggy-t6" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Buggy_CHOAM.BP_Buggy_CHOAM_C"
+              "T6_Combat") "treadwheel-t4" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_TreadWheel.BP_TreadWheel_C"
+              "T4_Passenger") "treadwheel-t5" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_TreadWheel.BP_TreadWheel_C"
+              "T5_Inventory") "treadwheel-t6" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_TreadWheel.BP_TreadWheel_C"
+              "T6_Boost") "sandcrawler-t6" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_SandCrawler_CHOAM.BP_SandCrawler_CHOAM_C"
+              "T6_Harvesting") "tank-fire" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Tank_CHOAM.BP_Tank_CHOAM_C"
+              "T6_CombatFire") "tank-dart" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Tank_CHOAM.BP_Tank_CHOAM_C"
+              "T6_CombatDart") "container" (list
+              "/Game/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_ContainerVehicle.BP_ContainerVehicle_C"
+              "Container")) .Inputs.vehicle -}} Outer = base64:decode(<<"{{b64 (json (dict "Version" 2
+              "AuthToken" "Nu6VmPWUMvdPMeB7qErr" "MessageContent" (json (dict "ServerCommand"
+              "SpawnVehicleAt" "PlayerId" .Row.fls "ClassName" (index $v 0) "TemplateName" (index $v 1)
+              "X" (float .Row.spawn_x) "Y" (float .Row.spawn_y) "Z" (float .Row.spawn_z) "Persistent"
+              (float .Inputs.keep)))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>),
+              X = rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: give-item
+        name: Give item
+        description: >-
+          Into the character's inventory at once, while they are online. The
+          item is the game's template id, suggested from the items already in
+          the world as you type.
+        row: true
+        inputs:
+          - { name: template, label: Item template id, type: combo, default: "", forbidden_chars: " ",
+              options_from: { tool: items, value: template, hint: seen } }
+          - { name: quantity, label: Quantity, type: number, min: 1, max: 10000, step: 1, default: "1" }
+        confirm: "Give {{.Inputs.quantity}} × {{.Inputs.template}} to {{.Row.player}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "AddItemToInventory" "PlayerId" .Row.fls
+              "ItemName" .Inputs.template "Quantity" (int .Inputs.quantity) "Durability" 1.0))))}}">>),
+              XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X =
+              rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: refill-water
+        name: Refill water
+        description: Fills every water container the character carries.
+        row: true
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "UpdateAllWaterFillables" "PlayerId" .Row.fls
+              "WaterAmount" 1000000))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>),
+              X = rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: skill-points
+        name: Set unspent skill points
+        row: true
+        inputs:
+          - { name: points, label: Unspent skill points, type: number, min: 0, max: 1000, step: 1, default: "10" }
+        confirm: "Set {{.Row.player}}'s unspent skill points to {{.Inputs.points}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "SkillsSetUnspentSkillPoints" "PlayerId"
+              .Row.fls "SkillPoints" (int .Inputs.points)))))}}">>), XName = rabbit_misc:r(<<"/">>,
+              exchange, <<"heartbeats">>), X = rabbit_exchange:lookup_or_die(XName), MsgId =
+              <<"yggdrasil-{{unixnow}}">>, P = {list_to_atom("P_basic"), <<"Content">>, undefined, [],
+              undefined, undefined, undefined, undefined, undefined, MsgId, undefined, undefined,
+              <<"fls">>, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer),
+              {ok, Msg} = rabbit_basic:message(XName, <<"notifications">>, Content),
+              rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: kick
+        name: Kick
+        description: Disconnects the character; they can log in again at once.
+        row: true
+        danger: true
+        confirm: "Kick {{.Row.player}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "KickPlayer" "PlayerId" .Row.fls))))}}">>),
+              XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X =
+              rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: reset-progression
+        name: Reset progression
+        description: Sends the character back to the start of their progression. There is no undo.
+        row: true
+        danger: true
+        confirm: "Reset {{.Row.player}}'s progression? There is no undo."
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "ResetProgression" "PlayerId"
+              .Row.fls))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X =
+              rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+
+  # Messages to everyone on the battlegroup, the same way: a ServiceBroadcast
+  # published on the game broker. A shutdown warning is a countdown on every
+  # player's screen; it stops nothing (schedule the restart itself on the
+  # Schedule tab).
+  - id: announcements
+    name: Announcements
+    description: Messages on every player's screen.
+    actions:
+      - id: broadcast
+        name: Broadcast
+        inputs:
+          - { name: title, label: Title, default: "Server notice" }
+          - { name: message, label: Message }
+          - { name: seconds, label: Seconds on screen, type: number, min: 5, max: 600, step: 1, default: "30" }
+        confirm: "Show “{{.Inputs.title}}” to everyone on the battlegroup?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "ServiceBroadcast" "BroadcastType" "Generic"
+              "BroadcastPayload" (dict "BroadcastDuration" (int .Inputs.seconds) "LocalizedText" (list
+              (dict "Key" "en" "Title" .Inputs.title "Body" .Inputs.message)))))))}}">>), XName =
+              rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X =
+              rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: shutdown-warning
+        name: Shutdown warning
+        description: A countdown on every player's screen. It does not stop anything itself.
+        inputs:
+          - name: kind
+            label: Reason
+            type: select
+            default: Restart
+            options:
+              - { value: Restart, label: Restart }
+              - { value: Maintenance, label: Maintenance }
+              - { value: Update, label: Update }
+          - { name: minutes, label: Minutes from now, type: number, min: 1, max: 240, step: 1, default: "10" }
+        confirm: "Warn everyone of a {{.Inputs.kind}} in {{.Inputs.minutes}} minutes?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "ServiceBroadcast" "BroadcastType"
+              "ServerShutdown" "BroadcastPayload" (dict "ShutdownType" .Inputs.kind "ShouldCancel" false
+              "ShutdownTimestamp" (add (unixnow) (mul .Inputs.minutes 60)) "BroadcastFrequency" 60
+              "ShutdownDuration" (mul .Inputs.minutes 60) "BroadcastDuration" 30 "DateTimestamp"
+              (unixnow))))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X =
+              rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: cancel-shutdown-warning
+        name: Cancel shutdown warning
+        confirm: Take the shutdown countdown off every player's screen?
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "ServiceBroadcast" "BroadcastType"
+              "ServerShutdown" "BroadcastPayload" (dict "ShutdownType" "Restart" "ShouldCancel" true
+              "ShutdownTimestamp" (unixnow) "BroadcastFrequency" 60 "ShutdownDuration" 0
+              "BroadcastDuration" 30 "DateTimestamp" (unixnow))))))}}">>), XName = rabbit_misc:r(<<"/">>,
+              exchange, <<"heartbeats">>), X = rabbit_exchange:lookup_or_die(XName), MsgId =
+              <<"yggdrasil-{{unixnow}}">>, P = {list_to_atom("P_basic"), <<"Content">>, undefined, [],
+              undefined, undefined, undefined, undefined, undefined, MsgId, undefined, undefined,
+              <<"fls">>, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer),
+              {ok, Msg} = rabbit_basic:message(XName, <<"notifications">>, Content),
+              rabbit_queue_type:publish_at_most_once(X, Msg).
 
   - id: characters
     name: Characters
@@ -2062,6 +2370,9 @@ tools:
 # joinable in game. Not yet seen: Harko Village and the Deep Desert (0.9.0)
 # reachable in game from a Sietch, or a converted battlegroup (0.10.0) with
 # its services on their own server.
+# Not yet seen: the admin commands on Players online and Announcements
+# (0.16.0), which publish exactly what dune-admin publishes, through the same
+# rabbitmqctl eval in game-rmq.
 # The director logs "Missing required environment variable for IGWO": IGWO is
 # Funcom's Kubernetes API, used to scale map servers, and community Docker
 # deployments run without it.

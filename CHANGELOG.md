@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-04 (4)
+
+- **dune-awakening 0.15.0**: The battlegroup's players are counted: who is online is read from the game's own records every minute, so fleet cards, the battlegroup's Players tile and the Players page show them (each Sietch's Hagga Basin and Polar Sink players on that Sietch, everyone else on the services server), and an automatic update waits for them to log off. A Players online tool lists them with their map. Needs Yggdrasil 0.114 to count them; an older control plane shows the tool only.
+
 ## 2026-12-04 (3)
 
 - **dune-awakening 0.14.0**: A Battlegroup board on the battlegroup's Overview: every map server running (each Sietch's Hagga Basin and Polar Sink, the Overmap, the social hubs and the Deep Desert) with its partition, who is on it, whether it is up and the build it runs, refreshed every minute. It is also on the Tools tab. Needs Yggdrasil 0.113 to show on the Overview; an older control plane shows it on the Tools tab only.

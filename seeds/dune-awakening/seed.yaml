@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.14.0"
+version: "0.15.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -1906,6 +1906,36 @@ tools:
         - { name: state, label: State }
         - { name: partition, label: Partition }
         - { name: build, label: Build }
+
+  # Who is on, as the game records it: a character online and the map server
+  # it is on. Read every minute for the player counts on the fleet, the
+  # cluster and /players, and for an automatic update's wait for an empty
+  # battlegroup (yggdrasil ADR-245). On a Sietch's Hagga Basin or Polar Sink
+  # the dimension is the Sietch's cluster ordinal, which files the player
+  # under that Sietch; anyone on a shared map is on the services server.
+  - id: players-online
+    name: Players online
+    description: Who is on the battlegroup now, and on which map.
+    list:
+      players: true
+      sql: >-
+        select p.character_name as player,
+        case f.map when 'Survival_1' then 'Hagga Basin' when 'PolarCap_1' then 'Polar Sink'
+        when 'DeepDesert_1' then 'Deep Desert' when 'SH_Arrakeen' then 'Arrakeen'
+        when 'SH_HarkoVillage' then 'Harko Village' else coalesce(f.map, '') end as map,
+        case when f.map in ('Survival_1', 'PolarCap_1') then w.dimension_index end as ordinal,
+        p.last_login_time as since
+        from dune.player_state p
+        left join dune.farm_state f on f.server_id = p.server_id
+        left join dune.world_partition w on w.server_id = p.server_id
+        where p.online_status = 'Online'
+        order by p.character_name
+      key: player
+      columns:
+        - { name: player, label: Character }
+        - { name: map, label: Map }
+        - { name: since, label: Logged in }
+        - { name: ordinal, hidden: true }
 
   - id: characters
     name: Characters

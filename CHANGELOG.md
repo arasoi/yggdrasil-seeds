@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-04 (5)
+
+- **dune-awakening 0.15.1**: The Director tab (dune-admin) loads: its port now reaches the 8080 dune-admin listens on, where it reached an empty port and showed a blank page (a 502). Rebuild the services server to apply.
+
 ## 2026-12-04 (4)
 
 - **dune-awakening 0.15.0**: The battlegroup's players are counted: who is online is read from the game's own records every minute, so fleet cards, the battlegroup's Players tile and the Players page show them (each Sietch's Hagga Basin and Polar Sink players on that Sietch, everyone else on the services server), and an automatic update waits for them to log off. A Players online tool lists them with their map. Needs Yggdrasil 0.114 to count them; an older control plane shows the tool only.

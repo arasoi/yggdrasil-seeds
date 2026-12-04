@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.15.0"
+version: "0.15.1"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -959,7 +959,11 @@ containers:
       - { role: postgres, condition: healthy }
       - { role: game, condition: started }
     ports:
-      - { name: director-web, protocol: tcp, default: 8080, kind: web }
+      # dune-admin always listens on 8080 and has no setting to move it, so
+      # the allocated port is published to 8080 inside the container rather
+      # than to itself (yggdrasil ADR-150); without this the Director tab
+      # reached an empty port and showed a 502.
+      - { name: director-web, protocol: tcp, default: 8080, kind: web, container_port: 8080 }
     ui:
       tab: Director
       port: director-web

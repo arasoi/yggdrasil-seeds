@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-04
+
+- **dune-awakening 0.13.0**: Runs Funcom's 1.6 build (27097813). The containers move to its 2196818 images, so a battlegroup updated to 1.6 no longer keeps running the 1.5 images. Every Sietch now also runs its own Polar Sink, the new frozen survival map, the way it runs its own Hagga Basin. New settings: Cold buildup, and one base limit for every map with Bases per player. Director config updated to Funcom's (The Facility and the Shipwreck event added as on-demand maps). Rebuild all members from the battlegroup's page to pick it up; the game is not downloaded again. The Polar Sink uses the game's default settings for now, like the shared maps.
+
 ## 2026-12-03
 
 - **ark-survival-ascended 5.13.1**, **ark-survival-evolved 1.7.1**: Session name, Max players and Admin password show labels and a short description instead of their raw names. Nothing else changes; no rebuild needed.

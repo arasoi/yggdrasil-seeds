@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.12.0"
+version: "0.13.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -54,9 +54,9 @@ install:
     # node-local image-store operation, not a per-container one, so a second
     # container referencing the same ref needs no second step.
     # The battlegroup images' tag follows Funcom's build: Steam build
-    # 26591491 ships them as 2181988-0-shipping (read back with `docker
-    # images` on a node after a real install, 2026-11-28), where the build
-    # this seed was first written against shipped 2064155-0-shipping. A load
+    # 27097813 (1.6) ships them as 2196818-0-shipping (images/battlegroup/
+    # version.txt, read 2026-12-04), 26591491 shipped 2181988-0-shipping and
+    # the build this seed was first written against 2064155-0-shipping. A load
     # step loads whatever tag the tarball carries, so when Funcom updates the
     # depot, every `ref:` below must move with it or provisioning fails with
     # "not present locally". igw-postgres keeps its own pinned tag.
@@ -162,11 +162,12 @@ cluster:
     - arrakeen
     - harko-village
     - deep-desert
-  # Funcom's director starts the battlegroup's other 30 maps (dungeons, story
-  # and faction instances) on demand through its Kubernetes operator. Their
-  # ports are held on the host now; nothing starts them yet (ADR-229).
+  # Funcom's director starts the battlegroup's other 32 maps (dungeons, story
+  # and faction instances; build 27097813 added The Facility and the
+  # Shipwreck event) on demand through its Kubernetes operator. Their ports
+  # are held on the host now; nothing starts them yet (ADR-229).
   on_demand:
-    servers: 30
+    servers: 32
     ports:
       - { name: map-port, protocol: udp }
       - { name: map-igw, protocol: udp }
@@ -198,7 +199,7 @@ cluster:
 #     gateway's public broker address (the operator's "Public" queue mode).
 #
 # Image tags are pinned to the build the depot shipped (images/battlegroup/
-# version.txt: 2181988). A depot update that changes them needs this seed's
+# version.txt: 2196818). A depot update that changes them needs this seed's
 # refs moved with it, or provisioning fails with "not present locally".
 # ---------------------------------------------------------------------------
 
@@ -251,7 +252,7 @@ containers:
 
   - role: admin-rmq
     name: Admin RabbitMQ
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2196818-0-shipping", loaded: true }
     env:
       RMQ_AUTH_BACKEND_1: cache
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
@@ -277,7 +278,7 @@ containers:
 
   - role: game-rmq
     name: Game RabbitMQ
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2196818-0-shipping", loaded: true }
     env:
       RMQ_AUTH_BACKEND_1: cache
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
@@ -325,7 +326,7 @@ containers:
       genuinely idempotent, which is exactly what yggdrasil's Once
       (ADR-156) needs and asserts nothing beyond.
     once: true
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: postgres, condition: healthy }
     # updatedb.py both initializes (delegates through database.ensure_
@@ -374,7 +375,7 @@ containers:
       warns in its log when Funcom's director.ini has changed from the copy
       this seed ships.
     once: true
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2196818-0-shipping", loaded: true }
     mount_install: true
     depends_on:
       - { role: db-init, condition: completed }
@@ -396,11 +397,13 @@ containers:
     description: >-
       Registers this server's Sietch with the battlegroup: its Survival_1
       dimension (the cluster member's number), its partition (1 for the host,
-      1000 + the number for any other member) and its name. On a member that
+      1000 + the number for any other member) and its name, and the same
+      dimension of the Polar Sink (partition 38 for the host, 2000 + the
+      number for any other member). On a member that
       is not the host it waits for the host's database, over the cluster's
       network.
     once: true
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2196818-0-shipping", loaded: true }
     depends_on:
       # Both are cluster services: on a member that is not the host these
       # edges are dropped and the script waits for the database itself.
@@ -421,7 +424,7 @@ containers:
   # --- Battlegroup services: gateway, director, chat, RMQ auth ------------
 
   - role: gateway
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-gateway:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-gateway:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: postgres, condition: healthy }
       - { role: game-rmq, condition: healthy }
@@ -463,7 +466,7 @@ containers:
       HOST_DATACENTER_IP_ADDRESS: "{{.NodeAddress}}"
 
   - role: director
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-bg-director:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-bg-director:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: postgres, condition: healthy }
       - { role: admin-rmq, condition: healthy }
@@ -528,7 +531,7 @@ containers:
       Database_address: postgres
 
   - role: text-router
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-text-router:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-text-router:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: postgres, condition: healthy }
       - { role: admin-rmq, condition: healthy }
@@ -574,7 +577,7 @@ containers:
 
   - role: game
     primary: true
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: postgres, condition: healthy }
       - { role: admin-rmq, condition: healthy }
@@ -656,14 +659,67 @@ containers:
       # whose exact job is still unclear.
       - { name: game-igw, protocol: udp, default: 7888, kind: other }
 
+  # --- This Sietch's Polar Sink ---------------------------------------------
+  #
+  # The Polar Sink (PolarCap_1, build 27097813) is an instanced survival map
+  # like the Hagga Basin: Funcom's director.ini gives it the same
+  # ClassicalInstancing mode Survival_1 has, where each dimension is a server
+  # of its own. So, like the Hagga Basin, every Sietch runs its own: it is not
+  # a cluster service, and runs in each Sietch's pod beside its map server.
+  # The host's is the template's partition 38 (dimension 0); member N's is
+  # dimension N, partition 2000 + N, which the sietch step registers.
+  # Like the shared maps it runs with the game's default settings: the
+  # settings files sit in the Sietch's own writable path, which only its
+  # primary mounts.
+
+  - role: polar-sink
+    name: Polar Sink
+    description: This Sietch's Polar Sink, the frozen survival map reached from the Hagga Basin.
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    depends_on:
+      - { role: game, condition: started }
+      - { role: sietch, condition: completed }
+    command: >-
+      sh -c 'POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      /Game/Dune/Maps/Arrakis/PolarCap_1/PolarCap_1.PolarCap_1
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
+      -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
+      -RMQGameTlsEnabled=true
+      {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "polar-port"}} -IGWPort={{index .Ports "polar-igw"}}
+      -MultiHome=$POD_IP
+      -PartitionIndex={{if .ClusterOrdinal}}{{printf "20%02d" .ClusterOrdinal}}{{else}}38{{end}}
+    env:
+      WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
+    ports:
+      - { name: polar-port, protocol: udp, default: 7782, kind: other }
+      - { name: polar-igw, protocol: udp, default: 7893, kind: other }
+
   # --- The battlegroup's shared maps ---------------------------------------
   #
-  # Funcom's template lists 35 map partitions. The Overmap runs permanently;
+  # Funcom's template lists 38 map partitions. The Overmap runs permanently;
   # Arrakeen, Harko Village and the Deep Desert are what every Sietch's
   # players travel to, so they run permanently here too, on the host, each
   # with its own port pair and its template partition (2, 3, 4 and 8). The
-  # other 30 are started on demand by the director in Funcom's own setup;
-  # see cluster.on_demand.
+  # Polar Sink (38) runs per Sietch, above. The other 32 are started on
+  # demand by the director in Funcom's own setup; see cluster.on_demand.
 
   - role: overmap
     name: Overmap
@@ -671,7 +727,7 @@ containers:
       The Dune: Awakening meta-map above individual Sietch/social-hub zones.
       Whether a battlegroup actually needs this running for ordinary play,
       or only for cross-zone travel, is not yet confirmed.
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: game, condition: started }
     command: >-
@@ -710,7 +766,7 @@ containers:
   - role: arrakeen
     name: Arrakeen
     description: The Arrakeen social hub -- a fixed, named map zone rather than a repeated Survival dimension.
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: game, condition: started }
     command: >-
@@ -749,7 +805,7 @@ containers:
   - role: harko-village
     name: Harko Village
     description: The Harko Village social hub, the Harkonnen counterpart to the Atreides hub.
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: game, condition: started }
     command: >-
@@ -788,7 +844,7 @@ containers:
   - role: deep-desert
     name: Deep Desert
     description: The Deep Desert, the shared PvP map beyond the Hagga Basin.
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: game, condition: started }
     command: >-
@@ -1362,6 +1418,16 @@ settings:
     step: 0.1
     default: "1.0"
     to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/HeatBuildupRate" }
+  - name: cold_buildup
+    group: "Survival"
+    label: "Cold buildup"
+    description: "Cold on the Polar Sink. 0 turns cold buildup off."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/ColdBuildupRate" }
   - name: thirst
     group: "Survival"
     label: "Thirst"
@@ -1566,6 +1632,26 @@ settings:
     step: 1
     default: "16"
     to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/BaseBackupToolTimeRestriction" }
+  - name: override_fief_limits
+    group: "Building"
+    label: "One base limit for every map"
+    description: "Off, each map keeps its own limit on how many bases a player can own. On, the limit below applies everywhere instead."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "False"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/bOverrideFiefdomMapLimits" }
+  - name: fief_limit
+    group: "Building"
+    label: "Bases per player"
+    description: "Used only when one base limit applies to every map."
+    type: number
+    min: 0
+    max: 10
+    step: 1
+    default: "3"
+    show_if: { name: override_fief_limits, equals: "True" }
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/FiefdomLimit" }
   # ---- PvP ---------------------------------------------------------------
   - name: pvp_all_partitions
     group: "PvP"

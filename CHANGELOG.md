@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-04 (9)
+
+- **dune-awakening 0.17.1**: Stop map no longer strands the map. Stopping an on-demand map from the Tools tab left it holding its partition, so the director never started it again and anyone travelling there waited in the queue indefinitely; it now clears the map exactly as the director's own scale-down does. Rebuild the services server to take it (which also frees a map stopped under 0.17.0).
+
 ## 2026-12-04 (8)
 
 - **dune-awakening 0.17.0**: On-demand maps start. With the IGWO probe add-on running and the director pointed at it, every map the director asks for (travelling to a testing station, a dungeon, a story instance) runs in its own container on the services server, on one of the reserved port pairs, and is listed by a new Maps started on demand tool, where Stop map ends one. The probe remembers which maps were wanted across its own restarts. Needs Yggdrasil 0.116 and the services server's node agent updated to it; an older control plane skips the whole seed.

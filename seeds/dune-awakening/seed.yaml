@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.17.0"
+version: "0.17.1"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the

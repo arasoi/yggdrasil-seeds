@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.17.2"
+version: "0.18.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -1989,6 +1989,8 @@ tools:
         case when f.map in ('Survival_1', 'PolarCap_1') then w.dimension_index end as ordinal,
         p.last_login_time as since,
         coalesce(ac."user", '') as fls,
+        coalesce(ac.funcom_id, '') as funcom,
+        coalesce(p.server_id, '') as server,
         coalesce(round(((a.transform).location).x)::bigint::text, '') as spawn_x,
         coalesce(round(((a.transform).location).y)::bigint::text, '') as spawn_y,
         coalesce(round(((a.transform).location).z)::bigint::text, '') as spawn_z
@@ -2006,6 +2008,8 @@ tools:
         - { name: since, label: Logged in }
         - { name: ordinal, hidden: true }
         - { name: fls, hidden: true }
+        - { name: funcom, hidden: true }
+        - { name: server, hidden: true }
         - { name: spawn_x, hidden: true }
         - { name: spawn_y, hidden: true }
         - { name: spawn_z, hidden: true }
@@ -2164,6 +2168,73 @@ tools:
               undefined, undefined, undefined, undefined, undefined, MsgId, undefined, undefined,
               <<"fls">>, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer),
               {ok, Msg} = rabbit_basic:message(XName, <<"notifications">>, Content),
+              rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: teleport
+        name: Teleport to…
+        description: >-
+          Moves the character to where another character on the same map server
+          was last saved, a step to one side. Both must be online on the same
+          map server (the same Sietch, for Hagga Basin and Polar Sink); a
+          character who has just moved may be found a little behind.
+        row: true
+        inputs:
+          - name: to
+            label: To
+            type: select
+            options_from: { value: fls, label: player, hint: map }
+        confirm: "Teleport {{.Row.player}} to {{.Picked.to.player}} ({{.Picked.to.map}})?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              {{- if eq .Row.fls .Picked.to.fls -}} erlang:error('pick a character other than the one being moved').
+              {{- else if ne .Row.server .Picked.to.server -}} erlang:error('the two characters are not on the same map server').
+              {{- else -}} Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "TeleportTo" "PlayerId" .Row.fls
+              "X" (float (add .Picked.to.spawn_x 150)) "Y" (float .Picked.to.spawn_y)
+              "Z" (float (add .Picked.to.spawn_z 50))))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>),
+              X = rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+              {{- end }}
+      - id: whisper
+        name: Whisper
+        description: >-
+          A private chat message, sent from a character you pick (your own
+          admin character, say) and shown under the name you give it.
+        row: true
+        inputs:
+          - name: from
+            label: Sent from
+            type: select
+            options_from: { tool: characters, value: id, label: name, hint: status }
+          - { name: sender, label: Shown as, default: "Admin", forbidden_chars: "\"" }
+          - { name: message, label: Message }
+        confirm: "Whisper to {{.Row.player}} as {{.Inputs.sender}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Type" "TextChat" "Content" (json (dict
+              "m_Id" (printf "yggdrasil-%d" unixnow) "m_ChannelType" "Whispers" "m_SubChannelId" .Row.funcom
+              "m_bUseSpoofedUserName" (ne .Inputs.sender "") "m_SpoofedUserNameFrom" (dict "m_TableId" ""
+              "m_Key" "" "m_UnlocalizedName" .Inputs.sender) "m_FuncomIdFrom" .Picked.from.funcom
+              "m_UserNameTo" .Row.player "m_Message" (dict "m_UnlocalizedMessage" .Inputs.message
+              "m_LocalizedMessage" (dict "m_TableId" "" "m_Key" "" "m_FormatArgs" (list)))
+              "m_Timestamp" (utcnow "2006.01.02-15.04.05") "m_OriginLocation" (dict "X" 0 "Y" 0 "Z" 0)
+              "m_HasSeenMessage" false))))}}">>), Routing = base64:decode(<<"{{b64 .Row.funcom}}">>),
+              Sender = base64:decode(<<"{{b64 .Picked.from.fls}}">>), XName = rabbit_misc:r(<<"/">>,
+              exchange, <<"chat.whispers">>), X = rabbit_exchange:lookup_or_die(XName), MsgId =
+              <<"yggdrasil-whisper-{{unixnow}}">>, P = {list_to_atom("P_basic"), <<"Content">>, undefined, [],
+              undefined, undefined, undefined, undefined, undefined, MsgId, undefined, <<"text_chat">>,
+              Sender, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer),
+              {ok, Msg} = rabbit_basic:message(XName, Routing, Content),
               rabbit_queue_type:publish_at_most_once(X, Msg).
       - id: kick
         name: Kick
@@ -2330,8 +2401,10 @@ tools:
       sql: >-
         select ps.player_controller_id as id, ps.player_pawn_id as pawn,
         ps.character_name as name, ps.online_status::text as status,
-        ps.last_login_time as last_login, coalesce(b.balance, 0) as solari
+        ps.last_login_time as last_login, coalesce(b.balance, 0) as solari,
+        coalesce(ac."user", '') as fls, coalesce(ac.funcom_id, '') as funcom
         from dune.player_state ps
+        left join dune.accounts ac on ac.id = ps.account_id
         left join dune.player_virtual_currency_balances b
         on b.player_controller_id = ps.player_controller_id and b.currency_id = 'Solaris'
         order by ps.character_name
@@ -2343,6 +2416,8 @@ tools:
         - { name: status, label: Status }
         - { name: solari, label: Solari }
         - { name: last_login, label: Last login }
+        - { name: fls, hidden: true }
+        - { name: funcom, hidden: true }
     actions:
       - id: grant-solari
         name: Grant Solari

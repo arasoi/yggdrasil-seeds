@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-05 (1)
+
+- **dune-awakening 0.18.0**: Two new actions on Players online. Teleport to… moves a character to where another character on the same map server was last saved, picked from the list. Whisper sends a private chat message from a character you pick, shown under a name you choose (Admin by default). Needs Yggdrasil 0.117; an older control plane skips the whole seed.
+
 ## 2026-12-04 (10)
 
 - **dune-awakening 0.17.2**: Stop map is now Restart map, which is what it does: the map's players are disconnected and, while anyone still needs the map, the director starts it again straight away. A map nobody needs is scaled down by the director on its own.

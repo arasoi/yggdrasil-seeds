@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-05 (6)
+
+- **dune-awakening 0.21.0**: A Market add-on for the services server keeps the in-game Exchange stocked with the CHOAM broker's sell orders. It uses a price list of about 3,700 items and grades, taken from RedBlink's self-hosting console Market Bot (MIT licence), and restocks every 15 minutes, re-listing only what players bought. It can also buy back players' listings priced under a set percentage, which is off by default. The Market tool on the Tools tab shows each exchange and offers Restock now, Buy back now, Market settings (price multiplier, stacks, interval, buyback, exchanges; no rebuild needed), Stock item and Clear. An exchange is stocked once a player has opened one of its terminals.
+
 ## 2026-12-05 (5)
 
 - **dune-awakening 0.20.0**: A Map chat tool lists the map servers with players on them; Say puts a message in a map server's map chat, from a character you pick (who need not be online).

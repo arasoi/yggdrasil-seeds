@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.20.0"
+version: "0.21.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -156,6 +156,7 @@ cluster:
     - deep-desert
     - director-panel
     - igwo-probe
+    - market
   # The maps every Sietch's players travel to, shown on the cluster's page
   # beside the Sietches (ADR-229).
   shared_servers:
@@ -972,6 +973,40 @@ containers:
     env:
       # The director names each map's scale resource after the battlegroup.
       BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+
+  # --- Game add-ons -----------------------------------------------------------
+
+  # The CHOAM Exchange's NPC stock, modelled on the Market Bot of RedBlink's
+  # self-hosting console (MIT licence): sell orders written straight into the
+  # game's exchange tables as the game's own broker class (Revy), which the
+  # game has no command for. configs/market.sh does the work, in the database
+  # image because it is the one with psql; configs/market-plan.csv is that
+  # console's price list (about 3,700 items and grades, 7,570 stacks), built by
+  # scripts/dune-market-plan.mjs in this repository. Its own tables (settings,
+  # price list, state) are in the schema ygg, which the game never touches. The
+  # Market tool drives it. Not yet seen in game: whether the game picks up
+  # listings written while its maps run, which the console assumes it does.
+  - role: market
+    name: Market
+    description: >-
+      Keeps the in-game Exchange stocked with the CHOAM broker's sell orders
+      from a price list of about 3,700 items, every 15 minutes, re-listing only
+      what players bought, and can buy back players' listings priced well under
+      it (off until a buyback percentage is set). Writes the game's exchange
+      tables directly; driven from the Market tool on the Tools tab.
+    optional: true
+    image: { ref: "registry.funcom.com/funcom/self-hosting/igw-postgres:17.4-alpine-fc-13", loaded: true }
+    command: "sh /ygg/market.sh loop"
+    volumes:
+      - { from: ygg, to: /ygg }
+    env:
+      PGHOST: postgres
+      PGUSER: dune
+      PGDATABASE: dune
+      PGPASSWORD: "{{.Vars.db_password}}"
+    depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: db-init, condition: completed }
 
   # --- Operator UI addons --------------------------------------------------
 
@@ -1876,6 +1911,12 @@ config:
     - { path: volumes/partitions/ygg/director.ini, source_path: configs/director.ini, manage: always }
     - { path: volumes/sietch/ygg/register_sietch.py, source_path: configs/register_sietch.py, manage: always }
     - { path: volumes/igwo-probe/ygg/igwo_probe.py, source_path: configs/igwo_probe.py, manage: always }
+    - { path: volumes/market/ygg/market.sh, source_path: configs/market.sh, manage: always }
+    - { path: volumes/market/ygg/market-setup.sql, source_path: configs/market-setup.sql, manage: always }
+    - { path: volumes/market/ygg/market-restock.sql, source_path: configs/market-restock.sql, manage: always }
+    - { path: volumes/market/ygg/market-buyback.sql, source_path: configs/market-buyback.sql, manage: always }
+    - { path: volumes/market/ygg/market-stock.sql, source_path: configs/market-stock.sql, manage: always }
+    - { path: volumes/market/ygg/market-plan.csv, source_path: configs/market-plan.csv, manage: always }
     # Imported by dune-admin once, into an empty store; see the file's header.
     - { path: volumes/director-panel/data/config.yaml, source_path: configs/dune-admin.yaml, manage: always }
     # The game's own settings files (see settings: above), copied into
@@ -2602,6 +2643,179 @@ tools:
         - { name: stacks, label: Stacks }
         - { name: quantity, label: Items }
         - { name: seen, hidden: true }
+
+  # The Market add-on (containers: above): each exchange, how many listings
+  # the market and players have on it, and what the market last did. Its
+  # settings are a row of its own table, so changing one rebuilds nothing; the
+  # next restock applies it. A listing is the broker's (Revy's) or a player's.
+  - id: market
+    name: Market
+    description: >-
+      The Exchange's NPC stock, kept by the Market add-on. Settings take effect
+      at the next restock; Restock now applies them at once.
+    list:
+      sql: >-
+        select e.exchange_name as exchange,
+        case when exists (select 1 from dune.dune_exchange_accesspoints a where a.exchange_id = e.id)
+        then 'yes' else 'not yet' end as terminal,
+        case when e.id in (select exchange_id from ygg.market_exchanges()) then 'yes' else 'no' end as served,
+        (select count(*) from dune.dune_exchange_orders o join dune.dune_exchange_sell_orders s on s.order_id = o.id
+        where o.exchange_id = e.id and o.owner_id = (select id from dune.actors where class = 'Revy' order by id limit 1)) as stock,
+        (select count(*) from dune.dune_exchange_orders o join dune.dune_exchange_sell_orders s on s.order_id = o.id
+        where o.exchange_id = e.id and not coalesce(o.is_npc_order, false)) as players,
+        coalesce(to_char(st.restocked_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC: ', '') || st.restock_result as restocked,
+        st.buyback_result as buyback,
+        format('price ×%s; %s; every %s min%s; buyback %s', trim_scale(c.price_multiplier),
+        case when c.stacks > 0 then c.stacks || ' stacks of each item' else 'stacks as the price list has them' end,
+        c.interval_minutes, case when c.auto then '' else ' (paused)' end,
+        case when c.buyback_percent > 0 then 'at ' || c.buyback_percent || '%, up to ' || c.buyback_max || ' a run' else 'off' end)
+        as settings
+        from dune.dune_exchanges e cross join ygg.market_state st cross join ygg.market_config c
+        order by e.id
+      key: exchange
+      columns:
+        - { name: exchange, label: Exchange }
+        - { name: terminal, label: Terminal }
+        - { name: served, label: Stocked }
+        - { name: stock, label: Market listings }
+        - { name: players, label: Player listings }
+        - { name: restocked, label: Last restock }
+        - { name: buyback, label: Last buyback }
+        - { name: settings, label: Settings }
+    actions:
+      - id: restock
+        name: Restock now
+        description: Lists again whatever players bought, and applies a change of price or stacks.
+        confirm: Restock every exchange the market serves now?
+        exec:
+          container: market
+          command: [sh, /ygg/market.sh, restock]
+      - id: buyback
+        name: Buy back now
+        description: Buys players' listings priced at or under the buyback percentage of the market's price.
+        confirm: Buy back players' cheap listings now? Their sellers are paid in Solari.
+        exec:
+          container: market
+          command: [sh, /ygg/market.sh, buyback]
+      - id: settings
+        name: Market settings
+        description: Leave a field blank to keep what it is now (the Settings column).
+        inputs:
+          - name: auto
+            label: Restock automatically
+            type: select
+            default: ""
+            options:
+              - { value: "", label: "Keep as it is" }
+              - { value: "on", label: "On" }
+              - { value: "off", label: "Off (paused)" }
+          - name: multiplier
+            label: Price multiplier
+            description: 1 sells at the price list's prices, 2 at twice them.
+            type: number
+            min: 0.1
+            max: 20
+            step: 0.1
+            default: ""
+          - name: stacks
+            label: Stacks of each item
+            description: 0 lists each item as the price list has it (2 stacks of most, more of vehicle parts).
+            type: number
+            min: 0
+            max: 20
+            step: 1
+            default: ""
+          - name: interval
+            label: Minutes between restocks
+            type: number
+            min: 5
+            max: 1440
+            step: 1
+            default: ""
+          - name: buyback
+            label: Buyback percentage
+            description: >-
+              A player's listing priced at or under this percentage of the
+              market's price is bought, its seller paid in Solari. 0 is off.
+            type: number
+            min: 0
+            max: 100
+            step: 1
+            default: ""
+          - name: buyback_max
+            label: Most listings bought a run
+            type: number
+            min: 1
+            max: 1000
+            step: 1
+            default: ""
+          - name: exchanges
+            label: Exchanges stocked
+            description: >-
+              Exchange names, separated by commas, or * for every exchange (an
+              exchange is stocked once a player has opened one of its terminals).
+            forbidden_chars: "'\";"
+            default: ""
+        sql: >-
+          update ygg.market_config set
+          auto = case :auto when 'on' then true when 'off' then false else auto end,
+          price_multiplier = coalesce(nullif(:multiplier, '')::numeric, price_multiplier),
+          stacks = coalesce(nullif(:stacks, '')::integer, stacks),
+          interval_minutes = coalesce(nullif(:interval, '')::integer, interval_minutes),
+          buyback_percent = coalesce(nullif(:buyback, '')::integer, buyback_percent),
+          buyback_max = coalesce(nullif(:buyback_max, '')::integer, buyback_max),
+          exchanges = case when :exchanges = '' then exchanges when :exchanges = '*' then '' else :exchanges end
+          where id = 1
+      - id: stock
+        name: Stock item
+        description: >-
+          Lists stacks of one item from the price list on this exchange, kept
+          until bought (a restock leaves them alone; Clear takes them off).
+        row: true
+        inputs:
+          - name: item
+            label: Item
+            description: Its name in game or its template id (Items in the world lists template ids).
+          - name: grade
+            label: Grade
+            type: select
+            default: "0"
+            options:
+              - { value: "0", label: "0 (none)" }
+              - { value: "1", label: "1" }
+              - { value: "2", label: "2" }
+              - { value: "3", label: "3" }
+              - { value: "4", label: "4" }
+              - { value: "5", label: "5" }
+          - name: price
+            label: Price each
+            description: Solari per item. Blank is the market's own price.
+            type: number
+            min: 1
+            step: 1
+            default: ""
+          - { name: stacks, label: Stacks, type: number, min: 1, max: 100, step: 1, default: "1" }
+        confirm: "List {{.Inputs.stacks}} stacks of {{.Inputs.item}} (grade {{.Inputs.grade}}) on {{.Row.exchange}}?"
+        exec:
+          container: market
+          command:
+            - sh
+            - /ygg/market.sh
+            - stock
+            - "{{.Row.exchange}}"
+            - "{{.Inputs.item}}"
+            - "{{.Inputs.grade}}"
+            - "{{or .Inputs.price \"0\"}}"
+            - "{{.Inputs.stacks}}"
+      - id: clear
+        name: Clear
+        description: Takes every market listing off this exchange, those stocked by hand included. Players' listings stay.
+        row: true
+        danger: true
+        confirm: "Take all {{.Row.stock}} market listings off {{.Row.exchange}}? A restock lists them again unless the market is paused or no longer stocks it."
+        exec:
+          container: market
+          command: [sh, /ygg/market.sh, clear, "{{.Row.exchange}}"]
 
 # ---------------------------------------------------------------------------
 # What has been seen working, and what has not

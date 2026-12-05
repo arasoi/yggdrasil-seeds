@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-04 (10)
+
+- **dune-awakening 0.17.2**: Stop map is now Restart map, which is what it does: the map's players are disconnected and, while anyone still needs the map, the director starts it again straight away. A map nobody needs is scaled down by the director on its own.
+
 ## 2026-12-04 (9)
 
 - **dune-awakening 0.17.1**: Stop map no longer strands the map. Stopping an on-demand map from the Tools tab left it holding its partition, so the director never started it again and anyone travelling there waited in the queue indefinitely; it now clears the map exactly as the director's own scale-down does. Rebuild the services server to take it (which also frees a map stopped under 0.17.0).

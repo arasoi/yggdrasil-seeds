@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.17.1"
+version: "0.17.2"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -2228,10 +2228,14 @@ tools:
         - { name: scale, hidden: true }
     actions:
       - id: stop-map
-        name: Stop map
-        description: Stops the map's container, as if the director had scaled it to zero.
+        name: Restart map
+        description: >-
+          Stops the map's container, as if the director had scaled it to zero.
+          Anyone on it is disconnected, and while players still need the map
+          the director starts it again at once. A map nobody needs any more is
+          scaled down by the director on its own.
         row: true
-        confirm: "Stop {{.Row.map}}? Anyone on it is disconnected."
+        confirm: "Restart {{.Row.map}}? Anyone on it is disconnected while it starts again."
         exec:
           container: igwo-probe
           command:

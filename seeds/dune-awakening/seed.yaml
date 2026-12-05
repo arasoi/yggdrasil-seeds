@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.19.0"
+version: "0.19.1"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -2152,8 +2152,10 @@ tools:
         name: Award XP
         description: >-
           Experience toward the character's level, at once, while they are
-          online. Their total shows in the Characters list once the game has
-          saved it.
+          online. The game applies the battlegroup's experience rates to it
+          (Experience and Landsraad in Settings), so at an all-sources rate of
+          2 an award of 1000 adds 2000. Their total shows in the Characters
+          list once the game has saved it.
         row: true
         inputs:
           - { name: amount, label: Experience, type: number, min: 1, max: 1000000, step: 1, default: "1000" }

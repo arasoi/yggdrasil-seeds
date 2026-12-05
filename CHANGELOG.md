@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-05 (3)
+
+- **dune-awakening 0.19.0**: Award XP on Players online gives an online character experience toward their level, and the Characters list shows each character's total XP.
+
 ## 2026-12-05 (2)
 
 - **dune-awakening 0.18.1**: Whisper no longer asks for a name to show the message under: the game ignores it and always shows the sending character's own name (verified live). Send from a character named for the job, such as GM; it need not be online.

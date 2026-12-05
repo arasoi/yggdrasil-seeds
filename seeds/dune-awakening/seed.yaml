@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.18.1"
+version: "0.19.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -2148,6 +2148,31 @@ tools:
               undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
               Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
               <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: award-xp
+        name: Award XP
+        description: >-
+          Experience toward the character's level, at once, while they are
+          online. Their total shows in the Characters list once the game has
+          saved it.
+        row: true
+        inputs:
+          - { name: amount, label: Experience, type: number, min: 1, max: 1000000, step: 1, default: "1000" }
+        confirm: "Award {{.Inputs.amount}} XP to {{.Row.player}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "AwardXP" "PlayerId" .Row.fls
+              "Experience" (int .Inputs.amount) "Category" "Combat"))))}}">>), XName = rabbit_misc:r(<<"/">>,
+              exchange, <<"heartbeats">>), X = rabbit_exchange:lookup_or_die(XName), MsgId =
+              <<"yggdrasil-{{unixnow}}">>, P = {list_to_atom("P_basic"), <<"Content">>, undefined, [],
+              undefined, undefined, undefined, undefined, undefined, MsgId, undefined, undefined,
+              <<"fls">>, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer),
+              {ok, Msg} = rabbit_basic:message(XName, <<"notifications">>, Content),
+              rabbit_queue_type:publish_at_most_once(X, Msg).
       - id: skill-points
         name: Set unspent skill points
         row: true
@@ -2402,7 +2427,11 @@ tools:
         select ps.player_controller_id as id, ps.player_pawn_id as pawn,
         ps.character_name as name, ps.online_status::text as status,
         ps.last_login_time as last_login, coalesce(b.balance, 0) as solari,
-        coalesce(ac."user", '') as fls, coalesce(ac.funcom_id, '') as funcom
+        coalesce(ac."user", '') as fls, coalesce(ac.funcom_id, '') as funcom,
+        coalesce((select (fe.components->'FLevelComponent'->1->>'TotalXPEarned')::bigint
+        from dune.actor_fgl_entities afe join dune.fgl_entities fe on fe.entity_id = afe.entity_id
+        where afe.actor_id = ps.player_pawn_id and afe.slot_name = 'DuneCharacter'
+        and fe.components ? 'FLevelComponent' limit 1), 0) as xp
         from dune.player_state ps
         left join dune.accounts ac on ac.id = ps.account_id
         left join dune.player_virtual_currency_balances b
@@ -2415,6 +2444,7 @@ tools:
         - { name: name, label: Character }
         - { name: status, label: Status }
         - { name: solari, label: Solari }
+        - { name: xp, label: XP }
         - { name: last_login, label: Last login }
         - { name: fls, hidden: true }
         - { name: funcom, hidden: true }

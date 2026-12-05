@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-05 (5)
+
+- **dune-awakening 0.20.0**: A Map chat tool lists the map servers with players on them; Say puts a message in a map server's map chat, from a character you pick (who need not be online).
+
 ## 2026-12-05 (4)
 
 - **dune-awakening 0.19.1**: Award XP verified live, and its description now says the game applies the battlegroup's experience rates to an award (at an all-sources rate of 2, an award of 1000 adds 2000).

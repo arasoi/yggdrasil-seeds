@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.19.1"
+version: "0.20.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -2304,10 +2304,80 @@ tools:
               Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
               <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
 
-  # Messages to everyone on the battlegroup, the same way: a ServiceBroadcast
-  # published on the game broker. A shutdown warning is a countdown on every
-  # player's screen; it stops nothing (schedule the restart itself on the
-  # Schedule tab).
+  # Map chat, as the game's chat service sends it: a TextChat message on the
+  # Map channel, from a character's account, published to the queue of each
+  # player on that map server (<fls>_queue on the broker's default exchange),
+  # the way the community console delivers it.
+  - id: map-chat
+    name: Map chat
+    description: >-
+      The map servers with players on them now. Say puts a message in a map
+      server's map chat, from a character you pick.
+    list:
+      sql: >-
+        select p.server_id as server,
+        case f.map when 'Survival_1' then 'Hagga Basin' when 'PolarCap_1' then 'Polar Sink'
+        when 'DeepDesert_1' then 'Deep Desert' when 'SH_Arrakeen' then 'Arrakeen'
+        when 'SH_HarkoVillage' then 'Harko Village' else coalesce(f.map, '') end as map,
+        case when f.map in ('Survival_1', 'PolarCap_1') then coalesce((select s.label
+        from dune.world_partition s where s.map = 'Survival_1'
+        and s.dimension_index = w.dimension_index order by s.partition_id limit 1), '')
+        else '' end as sietch,
+        count(distinct ac."user") as players,
+        string_agg(distinct ac."user" || '_queue', ',') as queues
+        from dune.player_state p
+        join dune.accounts ac on ac.id = p.account_id
+        left join dune.farm_state f on f.server_id = p.server_id
+        left join dune.world_partition w on w.server_id = p.server_id
+        where p.online_status = 'Online' and coalesce(ac."user", '') <> ''
+        and p.server_id is not null
+        group by p.server_id, f.map, w.dimension_index
+        order by 2, 3
+      key: server
+      columns:
+        - { name: map, label: Map }
+        - { name: sietch, label: Sietch }
+        - { name: players, label: Players }
+        - { name: server, hidden: true }
+        - { name: queues, hidden: true }
+    actions:
+      - id: say
+        name: Say
+        description: >-
+          A message in the map chat of everyone on this map server, from a
+          character you pick, who need not be online. It appears under that
+          character's name.
+        row: true
+        inputs:
+          - name: from
+            label: Sent from
+            type: select
+            options_from: { tool: characters, value: id, label: name, hint: status }
+          - { name: message, label: Message }
+        confirm: "Say this in {{.Row.map}}{{if .Row.sietch}} ({{.Row.sietch}}){{end}} map chat as {{.Picked.from.name}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Type" "TextChat" "content" (json (dict
+              "m_Id" (printf "yggdrasil-%d" unixnow) "m_ChannelType" "Map"
+              "m_bUseSpoofedUserName" false "m_SpoofedUserNameFrom" (dict "m_TableId" "" "m_Key" ""
+              "m_UnlocalizedName" "") "m_FuncomIdFrom" .Picked.from.funcom "m_UserNameTo" ""
+              "m_Message" (dict "m_UnlocalizedMessage" .Inputs.message "m_LocalizedMessage" (dict
+              "m_TableId" "" "m_Key" "" "m_FormatArgs" (list))) "m_Timestamp" (utcnow
+              "2006.01.02-15.04.05") "m_OriginLocation" (dict "X" 0 "Y" 0 "Z" 0)
+              "m_HasSeenMessage" false))))}}">>), Sender = base64:decode(<<"{{b64 .Picked.from.fls}}">>),
+              Queues = binary:split(base64:decode(<<"{{b64 .Row.queues}}">>), <<",">>, [global, trim_all]),
+              XName = rabbit_misc:r(<<"/">>, exchange, <<"">>), X = rabbit_exchange:lookup_or_die(XName),
+              Sent = lists:map(fun(Q) -> P = {list_to_atom("P_basic"), <<"Content">>, undefined, [],
+              undefined, undefined, undefined, undefined, undefined, <<"yggdrasil-map-chat-{{unixnow}}">>,
+              undefined, <<"text_chat">>, Sender, <<"fls_backend">>, undefined}, Content =
+              rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName, Q, Content),
+              rabbit_queue_type:publish_at_most_once(X, Msg) end, Queues),
+              io:format("sent to ~b player(s): ~p~n", [length(Queues), Sent]).
+
   - id: wanted-maps
     name: Maps started on demand
     description: >-
@@ -2342,6 +2412,10 @@ tools:
             - "import sys, urllib.parse, urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/release?map=' + urllib.parse.quote(sys.argv[1]), timeout=10)"
             - "{{.Row.map}}"
 
+  # Messages to everyone on the battlegroup, the same way: a ServiceBroadcast
+  # published on the game broker. A shutdown warning is a countdown on every
+  # player's screen; it stops nothing (schedule the restart itself on the
+  # Schedule tab).
   - id: announcements
     name: Announcements
     description: Messages on every player's screen.

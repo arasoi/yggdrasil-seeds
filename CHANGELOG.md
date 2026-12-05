@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-05 (2)
+
+- **dune-awakening 0.18.1**: Whisper no longer asks for a name to show the message under: the game ignores it and always shows the sending character's own name (verified live). Send from a character named for the job, such as GM; it need not be online.
+
 ## 2026-12-05 (1)
 
 - **dune-awakening 0.18.0**: Two new actions on Players online. Teleport to… moves a character to where another character on the same map server was last saved, picked from the list. Whisper sends a private chat message from a character you pick, shown under a name you choose (Admin by default). Needs Yggdrasil 0.117; an older control plane skips the whole seed.

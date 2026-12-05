@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.18.0"
+version: "0.18.1"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -2204,17 +2204,17 @@ tools:
       - id: whisper
         name: Whisper
         description: >-
-          A private chat message, sent from a character you pick (your own
-          admin character, say) and shown under the name you give it.
+          A private chat message from a character you pick, who need not be
+          online. It appears under that character's name, so keep a character
+          named for the job (Admin, GM) to send from.
         row: true
         inputs:
           - name: from
             label: Sent from
             type: select
             options_from: { tool: characters, value: id, label: name, hint: status }
-          - { name: sender, label: Shown as, default: "Admin", forbidden_chars: "\"" }
           - { name: message, label: Message }
-        confirm: "Whisper to {{.Row.player}} as {{.Inputs.sender}}?"
+        confirm: "Whisper to {{.Row.player}} from {{.Picked.from.name}}?"
         exec:
           container: game-rmq
           command:
@@ -2223,8 +2223,8 @@ tools:
             - >-
               Outer = base64:decode(<<"{{b64 (json (dict "Type" "TextChat" "Content" (json (dict
               "m_Id" (printf "yggdrasil-%d" unixnow) "m_ChannelType" "Whispers" "m_SubChannelId" .Row.funcom
-              "m_bUseSpoofedUserName" (ne .Inputs.sender "") "m_SpoofedUserNameFrom" (dict "m_TableId" ""
-              "m_Key" "" "m_UnlocalizedName" .Inputs.sender) "m_FuncomIdFrom" .Picked.from.funcom
+              "m_bUseSpoofedUserName" false "m_SpoofedUserNameFrom" (dict "m_TableId" ""
+              "m_Key" "" "m_UnlocalizedName" "") "m_FuncomIdFrom" .Picked.from.funcom
               "m_UserNameTo" .Row.player "m_Message" (dict "m_UnlocalizedMessage" .Inputs.message
               "m_LocalizedMessage" (dict "m_TableId" "" "m_Key" "" "m_FormatArgs" (list)))
               "m_Timestamp" (utcnow "2006.01.02-15.04.05") "m_OriginLocation" (dict "X" 0 "Y" 0 "Z" 0)

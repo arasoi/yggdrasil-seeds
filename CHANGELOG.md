@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-05 (9)
+
+- **dune-awakening 0.22.0**: The Market add-on's schedule is a seed trigger instead of a shell loop in its container: restock and buy back every interval set in the Market tool, while auto is on. Allow the seed's access on its Access page to turn it on; the Market tool's buttons work either way. Needs yggd 0.121.0.
+
 ## 2026-12-05 (8)
 
 - **dune-awakening 0.21.2**: Market settings saves numbers again. A number field (buyback percentage, multiplier, stacks, interval) failed with "failed to encode args", because the statement expected text where Yggdrasil binds a number.

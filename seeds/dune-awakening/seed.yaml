@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.21.1"
+version: "0.21.2"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -2760,11 +2760,11 @@ tools:
         sql: >-
           update ygg.market_config set
           auto = case :auto when 'on' then true when 'off' then false else auto end,
-          price_multiplier = coalesce(nullif(:multiplier, '')::numeric, price_multiplier),
-          stacks = coalesce(nullif(:stacks, '')::integer, stacks),
-          interval_minutes = coalesce(nullif(:interval, '')::integer, interval_minutes),
-          buyback_percent = coalesce(nullif(:buyback, '')::integer, buyback_percent),
-          buyback_max = coalesce(nullif(:buyback_max, '')::integer, buyback_max),
+          price_multiplier = coalesce(:multiplier::numeric, price_multiplier),
+          stacks = coalesce(:stacks::integer, stacks),
+          interval_minutes = coalesce(:interval::integer, interval_minutes),
+          buyback_percent = coalesce(:buyback::integer, buyback_percent),
+          buyback_max = coalesce(:buyback_max::integer, buyback_max),
           exchanges = case when :exchanges = '' then exchanges when :exchanges = '*' then '' else :exchanges end
           where id = 1
       - id: stock

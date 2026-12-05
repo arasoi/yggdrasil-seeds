@@ -166,7 +166,12 @@ def release(map_name):
     with lock:
         for s in scales.values():
             if s["metadata"]["annotations"][MAP_ANNOTATION] == map_name:
+                # Exactly what the director's own scale-down writes. A scale
+                # left at zero replicas but still holding its partition reads
+                # to the director as a map already on its way up, so it never
+                # asks for that map again.
                 s["spec"]["replicas"] = 0
+                s["spec"]["partitions"] = []
                 version[0] += 1
                 s["metadata"]["resourceVersion"] = str(version[0])
                 write_wanted()

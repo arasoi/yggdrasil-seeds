@@ -3,7 +3,9 @@
 -- and each item is listed again until it has as many stacks as it should. Only
 -- what players bought (or the game expired) is listed again, so a restock
 -- every few minutes touches a few rows. Listings stocked by hand are left
--- alone. Run by market.sh in one transaction.
+-- alone. Only a listing still on sale counts: a sold one keeps its order row,
+-- with no sell order and no item, as the record the game keeps of the sale
+-- until it purges it. Run by market.sh in one transaction.
 \set ON_ERROR_STOP on
 BEGIN;
 TRUNCATE ygg.market_plan;
@@ -40,6 +42,7 @@ BEGIN
                                           ORDER BY o.id) AS n,
                        w.price = o.item_price AS priced
                 FROM dune.dune_exchange_orders o
+                JOIN dune.dune_exchange_sell_orders s ON s.order_id = o.id
                 LEFT JOIN market_want w ON w.template_id = o.template_id AND w.quality_level = o.quality_level
                 WHERE o.exchange_id = ex.exchange_id AND o.owner_id = v_owner
                   AND NOT EXISTS (SELECT 1 FROM ygg.market_manual m WHERE m.order_id = o.id)
@@ -52,6 +55,7 @@ BEGIN
             LEFT JOIN (
                 SELECT o.template_id, o.quality_level, count(*) AS have
                 FROM dune.dune_exchange_orders o
+                JOIN dune.dune_exchange_sell_orders s ON s.order_id = o.id
                 WHERE o.exchange_id = ex.exchange_id AND o.owner_id = v_owner
                   AND NOT EXISTS (SELECT 1 FROM ygg.market_manual m WHERE m.order_id = o.id)
                 GROUP BY 1, 2

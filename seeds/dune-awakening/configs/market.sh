@@ -5,6 +5,7 @@
 # self-hosting console's Market Bot it is modelled on does (RedBlink, MIT); the
 # game has no command for it.
 #
+#   market.sh idle                 wait, for the seed's trigger to exec into
 #   market.sh loop                 restock (and buy back) every few minutes
 #   market.sh restock | buyback    once, now
 #   market.sh clear <exchange>     take the market's listings off an exchange
@@ -57,6 +58,12 @@ stock)
 	locked sql -v mode=stock -v exchange="${2:?exchange}" -v template="${3:?template}" -v grade="${4:?grade}" \
 		-v price="${5:?price}" -v stacks="${6:?stacks}" -f market-stock.sql
 	;;
+idle)
+	# The seed's market trigger (scripts/market.star) runs restock and buyback
+	# through this container on schedule since 0.22.0; it only has to be here.
+	rmdir /tmp/market.lock 2>/dev/null
+	while :; do sleep 3600; done
+	;;
 loop)
 	rmdir /tmp/market.lock 2>/dev/null
 	# Wait for the game's schema: db-init has run, but the first start of a
@@ -78,7 +85,7 @@ loop)
 	done
 	;;
 *)
-	echo "usage: market.sh loop | restock | buyback | clear <exchange> | stock <exchange> <template> <grade> <price> <stacks>" >&2
+	echo "usage: market.sh idle | loop | restock | buyback | clear <exchange> | stock <exchange> <template> <grade> <price> <stacks>" >&2
 	exit 2
 	;;
 esac

@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.21.2"
+version: "0.22.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -986,7 +986,10 @@ containers:
   # price list, state) are in the schema ygg, which the game never touches. The
   # Market tool drives it. Seen live (0.21.0): the game lists what it writes
   # while the maps run, and a player bought a listing from it; the game kept
-  # the sale as a fulfilled order (completion type 4) under the broker.
+  # the sale as a fulfilled order (completion type 4) under the broker. Seen
+  # live since (0.21.2): buyback paying a player for a cheap listing, and the
+  # Market tool's Stock and Clear. Since 0.22.0 the container only waits: the
+  # seed's market trigger (scripts/market.star) runs market.sh on schedule.
   - role: market
     name: Market
     description: >-
@@ -994,10 +997,12 @@ containers:
       from a price list of about 3,700 items, every 15 minutes, re-listing only
       what players bought, and can buy back players' listings priced well under
       it (off until a buyback percentage is set). Writes the game's exchange
-      tables directly; driven from the Market tool on the Tools tab.
+      tables directly; driven from the Market tool on the Tools tab, and kept on
+      schedule by the seed's market trigger once its access is allowed on the
+      seed's Access page.
     optional: true
     image: { ref: "registry.funcom.com/funcom/self-hosting/igw-postgres:17.4-alpine-fc-13", loaded: true }
-    command: "sh /ygg/market.sh loop"
+    command: "sh /ygg/market.sh idle"
     volumes:
       - { from: ygg, to: /ygg }
     env:
@@ -2817,6 +2822,25 @@ tools:
         exec:
           container: market
           command: [sh, /ygg/market.sh, clear, "{{.Row.exchange}}"]
+
+# The Market add-on's schedule (ADR-252): a trigger runs scripts/market.star
+# every minute on the services server, which restocks and buys back once the
+# interval in the Market tool's settings has passed. Nothing runs until an
+# administrator allows this access on the seed's Access page; until then the
+# Market tool's buttons still work.
+uses:
+  db: read
+  exec:
+    - { container: market, command: [sh, /ygg/market.sh] }
+  kv: true
+  trigger: true
+
+scripts:
+  - id: market
+    source_path: scripts/market.star
+
+triggers:
+  - { id: market, script: market.tick, every: 1m }
 
 # ---------------------------------------------------------------------------
 # What has been seen working, and what has not

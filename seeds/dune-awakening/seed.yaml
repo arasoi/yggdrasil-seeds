@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.21.0"
+version: "0.21.1"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -984,8 +984,9 @@ containers:
   # console's price list (about 3,700 items and grades, 7,570 stacks), built by
   # scripts/dune-market-plan.mjs in this repository. Its own tables (settings,
   # price list, state) are in the schema ygg, which the game never touches. The
-  # Market tool drives it. Not yet seen in game: whether the game picks up
-  # listings written while its maps run, which the console assumes it does.
+  # Market tool drives it. Seen live (0.21.0): the game lists what it writes
+  # while the maps run, and a player bought a listing from it; the game kept
+  # the sale as a fulfilled order (completion type 4) under the broker.
   - role: market
     name: Market
     description: >-

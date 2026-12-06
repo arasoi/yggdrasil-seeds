@@ -5,7 +5,7 @@ description: >
   Dedicated server for Minecraft Bedrock Edition — the version played on
   consoles, phones and Windows. The server downloads itself when it first
   starts, so there is no separate install step.
-version: "4.1.1"
+version: "4.2.0"
 
 # Minecraft is not sold on Steam, so there is no steam_app_id here -- all
 # three images are Mojang's own official franchise assets (minecraft.net's
@@ -481,9 +481,9 @@ migrations:
 # waiting on a match.
 
 stop:
-  # The image's entrypoint shuts bedrock_server down cleanly on SIGTERM;
-  # there is no interactive stop command reachable over container stdin the
-  # way Paper's console has.
+  # The image's entrypoint shuts bedrock_server down cleanly on SIGTERM. Its
+  # console does read commands from stdin (the admin tools below use it), but
+  # SIGTERM through the image is the stop it was built around.
   timeout: 30s
   then: SIGTERM
 
@@ -526,3 +526,151 @@ logs:
   events:
     - { event: join, pattern: 'Player connected: (?P<player>[^,]+),' }
     - { event: leave, pattern: 'Player disconnected: (?P<player>[^,]+),' }
+
+# Admin tools (ADR-231: Yggdrasil 0.92), sent to bedrock_server's console,
+# which the image passes the container's stdin to. Seen live (2026-12-06):
+# `list` answers "There are 0/10 players online:" with the names on the next
+# line, comma-separated. A command's reply is what the server prints in the
+# next two seconds.
+tools:
+  - id: status
+    name: Status
+    description: How many players are on, out of the server's slots.
+    list:
+      console: list
+      pattern: 'There are (?P<online>\d+)/(?P<slots>\d+) players online'
+      columns:
+        - { name: online, label: Online }
+        - { name: slots, label: Slots }
+  - id: server
+    name: Server
+    description: Messages, the world and who may play, sent to the server's console.
+    actions:
+      - id: say
+        name: Say
+        description: Posted in chat to everyone online.
+        inputs:
+          - { name: message, label: Message, default: "" }
+        console: "say {{.Inputs.message}}"
+      - id: kick
+        name: Kick a player
+        inputs:
+          - { name: player, label: Player, description: Their gamertag., default: "", forbidden_chars: '"' }
+        confirm: "Kick {{.Inputs.player}}?"
+        console: 'kick "{{.Inputs.player}}"'
+      - id: time
+        name: Set time of day
+        inputs:
+          - name: time
+            label: Time
+            type: select
+            options:
+              - { value: sunrise, label: Sunrise }
+              - { value: day, label: Day }
+              - { value: noon, label: Noon }
+              - { value: sunset, label: Sunset }
+              - { value: night, label: Night }
+              - { value: midnight, label: Midnight }
+            default: day
+        console: "time set {{.Inputs.time}}"
+      - id: weather
+        name: Set weather
+        inputs:
+          - name: weather
+            label: Weather
+            type: select
+            options:
+              - { value: clear, label: Clear }
+              - { value: rain, label: Rain }
+              - { value: thunder, label: Thunder }
+            default: clear
+        console: "weather {{.Inputs.weather}}"
+      - id: op
+        name: Make operator
+        description: Gives a player operator permissions (commands and cheats in game).
+        inputs:
+          - { name: player, label: Player, description: Their gamertag., default: "", forbidden_chars: '"' }
+        confirm: "Make {{.Inputs.player}} an operator?"
+        console: 'op "{{.Inputs.player}}"'
+      - id: deop
+        name: Remove operator
+        inputs:
+          - { name: player, label: Player, description: Their gamertag., default: "", forbidden_chars: '"' }
+        console: 'deop "{{.Inputs.player}}"'
+      - id: allow
+        name: Add to allowlist
+        description: Lets a player join when the allowlist is on (Settings).
+        inputs:
+          - { name: player, label: Player, description: Their gamertag., default: "", forbidden_chars: '"' }
+        console: 'allowlist add "{{.Inputs.player}}"'
+      - id: disallow
+        name: Remove from allowlist
+        inputs:
+          - { name: player, label: Player, description: Their gamertag., default: "", forbidden_chars: '"' }
+        console: 'allowlist remove "{{.Inputs.player}}"'
+
+# The Admin tab (ADR-250, ADR-254: Yggdrasil 0.123): who is on with Kick and
+# Make operator beside each player, and the everyday actions as buttons, sent
+# to the same console. An operator allows the seed's console on its Access
+# page first.
+uses:
+  console: true
+
+scripts:
+  - id: admin
+    source_path: scripts/admin.star
+
+panels:
+  - id: admin
+    name: Admin
+    description: Who is on, and the everyday actions, sent to the server's console.
+    tab: server
+    body:
+      - alert: { tone: info, text: Start the server to see who is on and to use these. }
+        show_when: { state: stopped }
+      - stats:
+          - { label: Online, tool: status, column: online }
+          - { label: Slots, tool: status, column: slots }
+        show_when: { state: running }
+        refresh: 30s
+      - grid:
+          columns: 2
+          body:
+            - card:
+                title: Players online
+                body:
+                  - table:
+                      script: admin.players
+                      key: Player
+                      columns: [Player]
+                      empty: Nobody is on right now.
+                      actions:
+                        - { id: kick, label: Kick, script: admin.kick, confirm: "Kick this player?" }
+                        - { id: op, label: Make operator, script: admin.op, confirm: "Give this player operator permissions?" }
+                    refresh: 30s
+            - card:
+                title: Server
+                body:
+                  - actions:
+                      - id: say
+                        label: Say
+                        script: admin.say
+                        inputs:
+                          - { name: message, label: Message, description: Posted in chat to everyone online., default: "" }
+                      - id: day
+                        label: Make it day
+                        script: admin.day
+                      - id: clear
+                        label: Clear the weather
+                        script: admin.clear_weather
+        show_when: { state: running }
+
+# The Overview (ADR-256: Yggdrasil 0.125): players first, then the server's
+# own cards.
+views:
+  server:
+    - cells:
+        - { span: 12, blocks: [resources] }
+    - cells:
+        - { span: 7, blocks: [players, history, containers, built-from] }
+        - { span: 5, blocks: [allocations, facts, backups] }

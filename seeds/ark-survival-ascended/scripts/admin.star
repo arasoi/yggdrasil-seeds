@@ -3,7 +3,7 @@
 
 def players(ctx):
     # ListPlayers answers one "N. Name, EOS id" line per player, or
-    # "No Players Connected".
+    # "No Players Connected". A script table's headers are its rows' keys.
     rows = []
     for line in rcon.send("ListPlayers").splitlines():
         number, dot, rest = line.strip().partition(". ")
@@ -12,16 +12,16 @@ def players(ctx):
         name, comma, eos = rest.rpartition(", ")
         if not comma or not eos.strip():
             continue
-        rows.append({"name": name, "id": eos.strip()})
+        rows.append({"Player": name, "EOS ID": eos.strip()})
     return rows
 
 def kick(ctx):
-    rcon.send("KickPlayer " + ctx.row["id"])
-    return "Kicked %s." % ctx.row["name"]
+    rcon.send("KickPlayer " + ctx.row["EOS ID"])
+    return "Kicked %s." % ctx.row["Player"]
 
 def ban(ctx):
-    rcon.send("BanPlayer " + ctx.row["id"])
-    return "Banned %s." % ctx.row["name"]
+    rcon.send("BanPlayer " + ctx.row["EOS ID"])
+    return "Banned %s." % ctx.row["Player"]
 
 def save(ctx):
     rcon.send("SaveWorld")

@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.22.0"
+version: "0.23.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -2828,6 +2828,121 @@ tools:
 # interval in the Market tool's settings has passed. Nothing runs until an
 # administrator allows this access on the seed's Access page; until then the
 # Market tool's buttons still work.
+# The battlegroup at a glance (yggdrasil ADR-249, ADR-254): two panels, each a
+# tab of the cluster, read from the tools above, and the cluster's and the
+# services server's Overviews laid out around those tools (ADR-256). The
+# tools' own actions stay on the Tools tab, since a panel's table of a tool's
+# list has no row buttons. A map server (a Sietch) keeps Yggdrasil's own
+# Overview: none of these tools run on it.
+panels:
+  - id: battlegroup-board
+    name: Battlegroup
+    description: The map servers and who is on them, as the game records them.
+    tab: cluster
+    body:
+      - stats:
+          - { label: Map servers, tool: battlegroup }
+          - { label: Players online, tool: players-online }
+          - { label: Characters, tool: characters }
+      - grid:
+          columns: 2
+          body:
+            - card:
+                title: Map servers
+                body:
+                  - table:
+                      tool: battlegroup
+                      columns: [map, sietch, players, state, build]
+                      formats:
+                        state: { as: badge, tones: { up: ok, down: bad } }
+                        players: { as: number }
+                      empty: No map server has checked in yet.
+                    refresh: 30s
+            - card:
+                title: Who is on
+                body:
+                  - table:
+                      tool: players-online
+                      columns: [player, map, since]
+                      formats:
+                        since: { as: time }
+                      empty: Nobody is on right now.
+                    refresh: 30s
+      - chart:
+          tool: battlegroup
+          x: map
+          series: [{ column: players, label: Players }]
+          empty: No map server has checked in yet.
+
+  - id: characters-board
+    name: Characters
+    description: Every character on the battlegroup, its Solari and experience, and the items in the world.
+    tab: cluster
+    body:
+      - stats:
+          - { label: Characters, tool: characters }
+          - { label: Solari held, tool: characters, column: solari, sum: true }
+          - { label: Item kinds in the world, tool: items }
+      - table:
+          tool: characters
+          columns: [name, status, solari, xp, last_login]
+          formats:
+            status: { as: badge, tones: { Online: ok, Offline: muted } }
+            solari: { as: number }
+            xp: { as: number }
+            last_login: { as: time }
+          empty: No character has been made yet.
+      - card:
+          title: Items in the world
+          description: Every item in any inventory, by template.
+          body:
+            - table:
+                tool: items
+                columns: [template, stacks, quantity]
+                formats:
+                  stacks: { as: number }
+                  quantity: { as: number }
+                empty: No items yet.
+
+views:
+  cluster:
+    - cells:
+        - { span: 12, blocks: [summary] }
+    - cells:
+        - span: 8
+          blocks:
+            - { block: "tool:battlegroup", refresh: 30s }
+            - members
+            - shared
+        - span: 4
+          blocks:
+            - { block: "tool:players-online", empty: Nobody is on right now., refresh: 30s }
+            - schedule
+            - backups
+    - cells:
+        - { span: 6, blocks: [volume] }
+        - { span: 6, blocks: [rename] }
+  services:
+    - cells:
+        - { span: 12, blocks: [resources] }
+    - cells:
+        - span: 7
+          blocks:
+            - { block: "tool:battlegroup", refresh: 30s }
+            - containers
+            - history
+            - built-from
+        - span: 5
+          blocks:
+            - { block: "tool:players-online", empty: Nobody is on right now., refresh: 30s }
+            - allocations
+            - facts
+            - backups
+  card:
+    facts:
+      - { label: Online, tool: players-online }
+      - { label: Maps, tool: battlegroup }
+
 uses:
   db: read
   exec:

@@ -1382,8 +1382,10 @@ variables:
     label: Admin password
     description: >-
       Password used to obtain administrative privileges on the server, and the
-      password RCON authenticates with. Config key: AdminPassword.
+      password RCON authenticates with. Generated when the server is created;
+      RCON stays off while it is empty. Config key: AdminPassword.
     default: ""
+    generate: password
     editable: true
     forbidden_chars: '"\'
   - name: server_password

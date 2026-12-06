@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-06
+
+- **palworld 1.5.0**: Admin tools and an Admin tab over Palworld's REST API, which replaces its deprecated RCON: players online with Kick and Ban, the game's status (players, FPS, in-game days), Announce, Save world, Unban and Shut down. Enable REST API is now on by default (its port stays on the node's loopback) and the admin password is generated for new servers; an existing server needs Enable REST API ticked and a rebuild. Allow the seed's API on its Access page for the Admin tab. Needs yggd 0.127.0.
+
 ## 2026-12-05 (13)
 
 - **ark-survival-evolved 1.8.0**: The same Admin tab ARK Survival Ascended gained in 5.14.0: who is on with Kick and Ban, and Save world, Broadcast, Send chat and Set time of day buttons, over RCON. Allow the seed's RCON on its Access page first. The Overview puts the players first, and a standalone server's fleet card shows how many are online. Needs yggd 0.123.0.

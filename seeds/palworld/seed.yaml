@@ -1382,8 +1382,9 @@ variables:
     label: Admin password
     description: >-
       Password used to obtain administrative privileges on the server, and the
-      password RCON authenticates with. Generated when the server is created;
-      RCON stays off while it is empty. Config key: AdminPassword.
+      password RCON and the REST API authenticate with. Generated when the
+      server is created; both stay off while it is empty. Config key:
+      AdminPassword.
     default: ""
     generate: password
     editable: true
@@ -1571,9 +1572,10 @@ variables:
     false_value: "False"
     label: Enable REST API
     description: >-
-      Enable the REST API, which uses the admin password for authentication. Config
-      key: RESTAPIEnabled.
-    default: "False"
+      Enable the REST API, which uses the admin password for authentication.
+      Yggdrasil's admin tools and Admin tab use it. Its port is published on the
+      node's loopback only, never on the network. Config key: RESTAPIEnabled.
+    default: "True"
     editable: true
 
   # ---- Voice chat --------------------------------------------------------
@@ -1666,71 +1668,108 @@ variables:
     default: "True"
     editable: true
 
-# Admin tools over RCON (ADR-231: Yggdrasil 0.92), on the server's Tools tab.
-# RCON is off by default: they need Enable RCON and an admin password (both
-# under Remote access and Server), and a rebuild for the game to listen.
-# Written from Palworld's documented RCON commands; the ShowPlayers format
-# (a header, then name,playeruid,steamid) and KickPlayer/BanPlayer taking
-# steam_<id> are not yet seen against a real server here.
-rcon:
-  port: rcon
-  password: "{{.Vars.admin_password}}"
+# Palworld's REST API (ADR-258: Yggdrasil 0.127), which Pocketpair documents
+# in place of its deprecated RCON. Yggdrasil reaches it through the node's
+# agent; its port is kind web, so it is published on the node's loopback only
+# and never on the network. Basic auth: the user admin and the admin password.
+# It needs Enable REST API under Remote access (on by default) and an admin
+# password (generated), then a rebuild for the game to listen.
+api:
+  port: rest
+  base: /v1/api
+  auth:
+    basic: { user: admin, password: "{{.Vars.admin_password}}" }
 
+# Admin tools (ADR-231), on the server's Tools tab.
 tools:
   - id: players
     name: Players online
-    description: Who is on the server now. Needs RCON turned on.
+    description: Who is on the server now.
     list:
-      rcon: ShowPlayers
-      pattern: '^(?P<name>[^,]*),(?P<uid>[^,]*),(?:steam_)?(?P<steamid>\d+)\s*$'
-      key: steamid
+      http: { path: /players }
+      rows: players
+      key: userId
       columns:
         - { name: name, label: Player }
-        - { name: steamid, label: Steam ID }
-        - { name: uid, hidden: true }
+        - { name: level, label: Level }
+        - { name: ping, label: Ping }
+        - { name: userId, label: User ID }
     actions:
       - id: kick
         name: Kick
         row: true
         confirm: "Kick {{.Row.name}}?"
-        rcon: "KickPlayer steam_{{.Row.steamid}}"
+        http:
+          method: POST
+          path: /kick
+          json: { userid: "{{.Row.userId}}", message: "You were kicked by an admin." }
       - id: ban
         name: Ban
         row: true
         danger: true
         confirm: "Ban {{.Row.name}}? They cannot rejoin until unbanned."
-        rcon: "BanPlayer steam_{{.Row.steamid}}"
+        http:
+          method: POST
+          path: /ban
+          json: { userid: "{{.Row.userId}}", message: "You were banned by an admin." }
+  - id: status
+    name: Status
+    description: How the server is running, as the game reports it.
+    list:
+      http: { path: /metrics }
+      columns:
+        - { name: currentplayernum, label: Players }
+        - { name: maxplayernum, label: Slots }
+        - { name: serverfps, label: FPS }
+        - { name: days, label: Days }
+        - { name: basecampnum, label: Bases }
+        - { name: uptime, label: Uptime (s) }
   - id: server
     name: Server
-    description: Messages and saves, sent over RCON.
+    description: Messages, saves and shutting down.
     actions:
-      - id: broadcast
-        name: Broadcast
-        description: >-
-          Shown to everyone online. Palworld's RCON cuts a broadcast at its first
-          space, so spaces are sent as underscores.
+      - id: announce
+        name: Announce
+        description: Shown to everyone online.
         inputs:
           - { name: message, label: Message, default: "" }
-        rcon: 'Broadcast {{tr " " "_" .Inputs.message}}'
+        http:
+          method: POST
+          path: /announce
+          json: { message: "{{.Inputs.message}}" }
       - id: save
         name: Save world
-        rcon: Save
+        http: { method: POST, path: /save }
       - id: info
         name: Server info
-        rcon: Info
+        http: { path: /info }
       - id: unban
         name: Unban a player
         inputs:
-          - { name: steamid, label: Steam ID, description: "The player's SteamID64.", default: "", forbidden_chars: " ,;" }
-        confirm: "Unban {{.Inputs.steamid}}?"
-        rcon: "UnBanPlayer steam_{{.Inputs.steamid}}"
+          - { name: userid, label: User ID, description: "As the players list shows it, such as steam_76561198000000000.", default: "" }
+        confirm: "Unban {{.Inputs.userid}}?"
+        http:
+          method: POST
+          path: /unban
+          json: { userid: "{{.Inputs.userid}}" }
+      - id: shutdown
+        name: Shut down
+        danger: true
+        description: Saves and stops the game after a countdown, warning players. Yggdrasil then shows it as stopped.
+        inputs:
+          - { name: seconds, label: Countdown (seconds), type: number, min: 1, max: 600, step: 1, default: "60" }
+          - { name: message, label: Message, default: "The server is shutting down." }
+        confirm: "Shut the server down in {{.Inputs.seconds}} seconds?"
+        http:
+          method: POST
+          path: /shutdown
+          json: { waittime: "{{.Inputs.seconds}}", message: "{{.Inputs.message}}" }
 
-# The Admin tab (ADR-250, ADR-254: Yggdrasil 0.123): who is on with Kick and
-# Ban beside each player, and Save and Broadcast as buttons, through the same
-# RCON as the tools above. An operator allows the seed's RCON on its Access
-# page first, and the server needs Enable RCON and a rebuild.
+# The Admin tab (ADR-250, ADR-254): the game's status, who is on with Kick and
+# Ban beside each player, and Save and Announce as buttons, through the same
+# REST API. An operator allows the seed's API on its Access page first.
 uses:
-  rcon: true
+  api: write
 
 scripts:
   - id: admin
@@ -1739,11 +1778,18 @@ scripts:
 panels:
   - id: admin
     name: Admin
-    description: Who is on, and the everyday actions, sent over RCON. Needs Enable RCON under Remote access in Settings.
+    description: The game's status, who is on, and the everyday actions, through Palworld's REST API.
     tab: server
     body:
       - alert: { tone: info, text: Start the server to see who is on and to use these. }
         show_when: { state: stopped }
+      - stats:
+          - { label: Players, tool: status, column: currentplayernum }
+          - { label: Slots, tool: status, column: maxplayernum }
+          - { label: FPS, tool: status, column: serverfps }
+          - { label: In-game days, tool: status, column: days }
+        show_when: { state: running }
+        refresh: 30s
       - grid:
           columns: 2
           body:
@@ -1752,8 +1798,8 @@ panels:
                 body:
                   - table:
                       script: admin.players
-                      key: Steam ID
-                      columns: [Player, Steam ID]
+                      key: User ID
+                      columns: [Player, Level, Ping, User ID]
                       empty: Nobody is on right now.
                       actions:
                         - { id: kick, label: Kick, script: admin.kick, confirm: "Kick this player?" }
@@ -1764,15 +1810,15 @@ panels:
                 body:
                   - actions:
                       - { id: save, label: Save world, script: admin.save }
-                      - id: broadcast
-                        label: Broadcast
-                        script: admin.broadcast
+                      - id: announce
+                        label: Announce
+                        script: admin.announce
                         inputs:
                           - { name: message, label: Message, description: Shown to everyone online., default: "" }
         show_when: { state: running }
 
 # The Overview (ADR-256: Yggdrasil 0.125): players first, then the server's
-# own cards; the fleet card shows how many are on (through RCON).
+# own cards; the fleet card shows how many are on (through the REST API).
 views:
   server:
     - cells:

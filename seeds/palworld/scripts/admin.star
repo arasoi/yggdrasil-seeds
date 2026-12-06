@@ -1,44 +1,39 @@
-# The Admin panel's functions (ADR-250), over the server's RCON (the rcon:
-# block in seed.yaml). Palworld listens for RCON only with Enable RCON on and
-# an admin password set, after a rebuild.
+# The Admin panel's functions (ADR-250), over Palworld's REST API (the api:
+# block in seed.yaml, ADR-258). Yggdrasil adds the host and the credential.
 
-def _steam(value):
-    value = value.strip()
-    if value.startswith("steam_"):
-        value = value[len("steam_"):]
-    return value
+def _ok(res, what):
+    if res.status < 200 or res.status > 299:
+        fail("The game refused to %s (HTTP %d)." % (what, res.status))
 
 def players(ctx):
-    # ShowPlayers answers a "name,playeruid,steamid" header, then one line per
-    # player; a name may hold a comma, so the line is split from the right. A
-    # script table's headers are its rows' keys.
+    # A script table's headers are its rows' keys.
+    res = api.get("/players")
+    _ok(res, "list its players")
     rows = []
-    for line in rcon.send("ShowPlayers").splitlines():
-        parts = line.strip().rsplit(",", 2)
-        if len(parts) != 3 or parts[0] == "name":
-            continue
-        steam = _steam(parts[2])
-        if not steam.isdigit():
-            continue
-        rows.append({"Player": parts[0], "Steam ID": steam})
+    for p in (res.json or {}).get("players", []):
+        rows.append({
+            "Player": p.get("name", ""),
+            "Level": str(p.get("level", "")),
+            "Ping": str(int(p.get("ping", 0))),
+            "User ID": p.get("userId", ""),
+        })
     return rows
 
 def kick(ctx):
-    rcon.send("KickPlayer steam_" + ctx.row["Steam ID"])
+    _ok(api.post("/kick", json = {"userid": ctx.row["User ID"], "message": "You were kicked by an admin."}), "kick them")
     return "Kicked %s." % ctx.row["Player"]
 
 def ban(ctx):
-    rcon.send("BanPlayer steam_" + ctx.row["Steam ID"])
+    _ok(api.post("/ban", json = {"userid": ctx.row["User ID"], "message": "You were banned by an admin."}), "ban them")
     return "Banned %s." % ctx.row["Player"]
 
 def save(ctx):
-    rcon.send("Save")
+    _ok(api.post("/save"), "save the world")
     return "World saved."
 
-def broadcast(ctx):
+def announce(ctx):
     text = ctx.inputs["message"].strip()
     if not text:
         fail("Write a message first.")
-    # Palworld's RCON cuts a broadcast at its first space.
-    rcon.send("Broadcast " + text.replace(" ", "_"))
+    _ok(api.post("/announce", json = {"message": text}), "announce it")
     return "Shown to everyone online."

@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-06 (4)
+
+- **unturned 1.1.0**: Admin tools and an Admin tab, sent to the server's console: players online with Kick and Ban, Say, Save world, Make it day or night, and Unban. Allow the seed's console on its Access page for the Admin tab. Needs yggd 0.123.0.
+
 ## 2026-12-06 (3)
 
 - **vintage-story 2.3.0**: Admin tools and an Admin tab, sent to the server's console: players online with Kick and Ban, how many are on, Announce, Save world and Unban; the Admin tab shows players online, slots, ticks per second and uptime. Allow the seed's console on its Access page for the Admin tab. The Overview puts the players first. Needs yggd 0.123.0.

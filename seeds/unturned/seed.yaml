@@ -5,7 +5,7 @@ description: >
   Smartly Dressed Games' free-to-play zombie survival sandbox. The dedicated
   server prints a Server Code players can enter under Connect Directly, so it
   can be joined without port forwarding.
-version: "1.0.2"
+version: "1.1.0"
 
 branding:
   steam_app_id: 304930
@@ -193,3 +193,108 @@ variables:
       the server is not in the Internet list and players join by Server Code.
     default: ""
     editable: true
+
+# Admin tools (ADR-231: Yggdrasil 0.92), sent to the server's console, which
+# reads commands thanks to the script wrapper above. Seen live (2026-12-06):
+# `players` answers "Failed to find any players." on an empty server and
+# `save` "Successfully saved the game.", `day` "Successfully set time to
+# day!"; `say` prints nothing then. The line
+# `players` prints per player has not been seen, so the list keys on the
+# SteamID64 it starts with and shows the rest of the line as it comes.
+# Commands take their arguments split by "/", so no input may hold one.
+tools:
+  - id: players
+    name: Players online
+    description: Who is on the server now.
+    list:
+      console: players
+      pattern: '^\s*(?P<steamid>7656\d{13})\s+(?P<detail>.+?)\s*$'
+      key: steamid
+      columns:
+        - { name: detail, label: Player }
+        - { name: steamid, label: Steam ID }
+    actions:
+      - id: kick
+        name: Kick
+        row: true
+        confirm: "Kick {{.Row.detail}}?"
+        console: "kick {{.Row.steamid}}/Kicked by an admin"
+      - id: ban
+        name: Ban
+        row: true
+        danger: true
+        inputs:
+          - { name: seconds, label: For how long (seconds), type: number, min: 1, step: 1, default: "86400" }
+        confirm: "Ban {{.Row.detail}} for {{.Inputs.seconds}} seconds?"
+        console: "ban {{.Row.steamid}}/Banned by an admin/{{.Inputs.seconds}}"
+  - id: server
+    name: Server
+    description: Messages, saves, time of day and bans, sent to the server's console.
+    actions:
+      - id: say
+        name: Say
+        description: Posted in chat to everyone online.
+        inputs:
+          - { name: message, label: Message, default: "", forbidden_chars: "/" }
+        console: "say {{.Inputs.message}}"
+      - id: save
+        name: Save world
+        console: save
+      - id: day
+        name: Make it day
+        console: day
+      - id: night
+        name: Make it night
+        console: night
+      - id: unban
+        name: Unban a player
+        inputs:
+          - { name: steamid, label: Steam ID, description: "Their SteamID64.", default: "", forbidden_chars: " /" }
+        confirm: "Unban {{.Inputs.steamid}}?"
+        console: "unban {{.Inputs.steamid}}"
+
+# The Admin tab (ADR-250, ADR-254: Yggdrasil 0.123): who is on with Kick
+# beside each player, and Save, Say and Make it day as buttons, sent to the
+# same console. An operator allows the seed's console on its Access page
+# first.
+uses:
+  console: true
+
+scripts:
+  - id: admin
+    source_path: scripts/admin.star
+
+panels:
+  - id: admin
+    name: Admin
+    description: Who is on, and the everyday actions, sent to the server's console.
+    tab: server
+    body:
+      - alert: { tone: info, text: Start the server to see who is on and to use these. }
+        show_when: { state: stopped }
+      - grid:
+          columns: 2
+          body:
+            - card:
+                title: Players online
+                body:
+                  - table:
+                      script: admin.players
+                      key: Steam ID
+                      columns: [Player, Steam ID]
+                      empty: Nobody is on right now.
+                      actions:
+                        - { id: kick, label: Kick, script: admin.kick, confirm: "Kick this player?" }
+                    refresh: 30s
+            - card:
+                title: Server
+                body:
+                  - actions:
+                      - { id: save, label: Save world, script: admin.save }
+                      - id: say
+                        label: Say
+                        script: admin.say
+                        inputs:
+                          - { name: message, label: Message, description: Posted in chat to everyone online., default: "", forbidden_chars: "/" }
+                      - { id: day, label: Make it day, script: admin.day }
+        show_when: { state: running }

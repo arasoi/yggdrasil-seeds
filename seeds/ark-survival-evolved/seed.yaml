@@ -5,7 +5,7 @@ description: >
   Dedicated server for the original ARK: Survival Evolved. Several maps can
   share one copy of the game files and a cluster volume, so players keep
   their characters and items when they travel between maps.
-version: "1.7.1"
+version: "1.8.0"
 
 # icon is the store's own portrait capsule (library_600x900.jpg) for the same
 # base-game app id above; the top-level icon: emoji is gone, since a seed may
@@ -2201,3 +2201,73 @@ tools:
         danger: true
         confirm: "Destroy every wild dino on this map?"
         rcon: DestroyWildDinos
+
+# The Admin tab (ADR-250, ADR-254: Yggdrasil 0.123): who is on with Kick and
+# Ban beside each player, and the everyday server actions as buttons, through
+# the same RCON as the tools above. An operator allows the seed's RCON on its
+# Access page first.
+uses:
+  rcon: true
+
+scripts:
+  - id: admin
+    source_path: scripts/admin.star
+
+panels:
+  - id: admin
+    name: Admin
+    description: Who is on, and the everyday actions, sent over RCON.
+    tab: server
+    body:
+      - alert: { tone: info, text: Start the server to see who is on and to use these. }
+        show_when: { state: stopped }
+      - grid:
+          columns: 2
+          body:
+            - card:
+                title: Players online
+                body:
+                  - table:
+                      script: admin.players
+                      key: Steam ID
+                      columns: [Player, Steam ID]
+                      empty: Nobody is on right now.
+                      actions:
+                        - { id: kick, label: Kick, script: admin.kick, confirm: "Kick this player?" }
+                        - { id: ban, label: Ban, script: admin.ban, danger: true, confirm: "Ban this player? They cannot rejoin until unbanned on the Tools tab." }
+                    refresh: 30s
+            - card:
+                title: Server
+                body:
+                  - actions:
+                      - { id: save, label: Save world, script: admin.save }
+                      - id: broadcast
+                        label: Broadcast
+                        script: admin.broadcast
+                        inputs:
+                          - { name: message, label: Message, description: Shown in the middle of every player's screen., default: "" }
+                      - id: chat
+                        label: Send chat
+                        script: admin.chat
+                        inputs:
+                          - { name: message, label: Message, description: Posted in chat as the server., default: "" }
+                      - id: time
+                        label: Set time of day
+                        script: admin.set_time
+                        inputs:
+                          - { name: time, label: Time, description: "24-hour, as hh:mm.", default: "12:00" }
+        show_when: { state: running }
+
+# The Overview (ADR-256: Yggdrasil 0.125): players first, then the server's
+# own cards; the fleet card shows how many are on, for a server outside a
+# cluster (a cluster's maps share one card).
+views:
+  server:
+    - cells:
+        - { span: 12, blocks: [resources] }
+    - cells:
+        - { span: 7, blocks: [players, history, containers, built-from] }
+        - { span: 5, blocks: [allocations, facts, backups] }
+  card:
+    facts:
+      - { label: Online, tool: players }

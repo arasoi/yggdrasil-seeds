@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-05 (12)
+
+- **ark-survival-ascended 5.14.1**: The Admin tab's player table reads Player and EOS ID rather than name and id.
+
 ## 2026-12-05 (11)
 
 - **ark-survival-ascended 5.14.0**: A new Admin tab on each server: who is on, with Kick and Ban beside each player, and buttons to save the world, broadcast, post in chat and set the time of day, all over RCON. Allow the seed's RCON on its Access page first. The Overview puts the players first, and a standalone server's fleet card shows how many are online. Needs yggd 0.123.0.

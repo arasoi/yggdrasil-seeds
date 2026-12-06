@@ -5,7 +5,7 @@ description: >
   Dedicated server for ARK Survival Ascended. Several maps can share one copy
   of the game files and a cluster volume, so players keep their characters and
   items when they travel between maps.
-version: "5.13.1"
+version: "5.14.0"
 
 # The base game's own Steam listing — distinct from 2430930, the
 # SteamCMD-only dedicated-server tool app installed below, which has no
@@ -2439,8 +2439,8 @@ backup:
 
 # Admin tools over RCON (ADR-231: Yggdrasil 0.92), on the server's Tools tab,
 # through the same RCON the stop above uses. RCON listens only while an admin
-# password is set. Written from ARK's documented admin commands; ListPlayers'
-# "N. Name, ID" lines are not yet seen against a real server here.
+# password is set. Written from ARK's documented admin commands; the players
+# list is seen working on a real cluster.
 rcon:
   port: rcon
   password: "{{.Vars.admin_password}}"
@@ -2504,3 +2504,73 @@ tools:
         danger: true
         confirm: "Destroy every wild dino on this map?"
         rcon: DestroyWildDinos
+
+# The Admin tab (ADR-250, ADR-254: Yggdrasil 0.123): who is on with Kick and
+# Ban beside each player, and the everyday server actions as buttons, through
+# the same RCON as the tools above. An operator allows the seed's RCON on its
+# Access page first.
+uses:
+  rcon: true
+
+scripts:
+  - id: admin
+    source_path: scripts/admin.star
+
+panels:
+  - id: admin
+    name: Admin
+    description: Who is on, and the everyday actions, sent over RCON.
+    tab: server
+    body:
+      - alert: { tone: info, text: Start the server to see who is on and to use these. }
+        show_when: { state: stopped }
+      - grid:
+          columns: 2
+          body:
+            - card:
+                title: Players online
+                body:
+                  - table:
+                      script: admin.players
+                      key: id
+                      columns: [name, id]
+                      empty: Nobody is on right now.
+                      actions:
+                        - { id: kick, label: Kick, script: admin.kick, confirm: "Kick this player?" }
+                        - { id: ban, label: Ban, script: admin.ban, danger: true, confirm: "Ban this player? They cannot rejoin until unbanned on the Tools tab." }
+                    refresh: 30s
+            - card:
+                title: Server
+                body:
+                  - actions:
+                      - { id: save, label: Save world, script: admin.save }
+                      - id: broadcast
+                        label: Broadcast
+                        script: admin.broadcast
+                        inputs:
+                          - { name: message, label: Message, description: Shown in the middle of every player's screen., default: "" }
+                      - id: chat
+                        label: Send chat
+                        script: admin.chat
+                        inputs:
+                          - { name: message, label: Message, description: Posted in chat as the server., default: "" }
+                      - id: time
+                        label: Set time of day
+                        script: admin.set_time
+                        inputs:
+                          - { name: time, label: Time, description: "24-hour, as hh:mm.", default: "12:00" }
+        show_when: { state: running }
+
+# The Overview (ADR-256: Yggdrasil 0.125): players first, then the server's
+# own cards; the fleet card shows how many are on, for a server outside a
+# cluster (a cluster's maps share one card).
+views:
+  server:
+    - cells:
+        - { span: 12, blocks: [resources] }
+    - cells:
+        - { span: 7, blocks: [players, history, containers, built-from] }
+        - { span: 5, blocks: [allocations, facts, backups] }
+  card:
+    facts:
+      - { label: Online, tool: players }

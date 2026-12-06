@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-06 (2)
+
+- **minecraft-bedrock 4.2.0**: Admin tools and an Admin tab, sent to the server's console: how many are online, Say, Kick, Set time of day, Set weather, Make or remove an operator, and the allowlist; the Admin tab lists who is on with Kick and Make operator. Allow the seed's console on its Access page for the Admin tab. The Overview puts the players first. Needs yggd 0.123.0.
+
 ## 2026-12-06
 
 - **palworld 1.5.0**: Admin tools and an Admin tab over Palworld's REST API, which replaces its deprecated RCON: players online with Kick and Ban, the game's status (players, FPS, in-game days), Announce, Save world, Unban and Shut down. Enable REST API is now on by default (its port stays on the node's loopback) and the admin password is generated for new servers; an existing server needs Enable REST API ticked and a rebuild. Allow the seed's API on its Access page for the Admin tab. Needs yggd 0.127.0.

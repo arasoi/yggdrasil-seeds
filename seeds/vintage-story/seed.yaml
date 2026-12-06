@@ -5,7 +5,7 @@ description: >
   Dedicated server for Vintage Story, a sandbox survival and building game.
   Each server gets its own copy of the game files, so different worlds can run
   different versions.
-version: "2.2.0"
+version: "2.3.0"
 
 # Not on Steam, so no steam_app_id -- every image comes from Anego Studios'
 # own official properties: logo and banner from their wiki (wiki.vintagestory.at)
@@ -1694,3 +1694,126 @@ backup:
 # `group` changed, which is presentation and is not stored per server.
 migrations:
   - drop: dotnet_runtime_url
+
+# Admin tools (ADR-231: Yggdrasil 0.92), sent to the server's console, which
+# reads commands from stdin (the stop above does too). Seen live
+# (2026-12-06): `/list clients` answers "List of online Players" and, per the
+# server's source, one "[id] name address" line per player after it; `/stats`
+# answers "Players online: 0 / 16" among its lines; `/autosavenow` and
+# `/announce` both seen working. The player line has not been seen with
+# somebody on. A command's reply is what the server prints in
+# the next two seconds.
+tools:
+  - id: players
+    name: Players online
+    description: Who is on the server now.
+    list:
+      console: /list clients
+      pattern: '^\[(?P<id>\d+)\] (?P<player>[\w-]+)'
+      key: player
+      columns:
+        - { name: player, label: Player }
+        - { name: id, hidden: true }
+    actions:
+      - id: kick
+        name: Kick
+        row: true
+        confirm: "Kick {{.Row.player}}?"
+        console: "/kick {{.Row.player}} Kicked by an admin"
+      - id: ban
+        name: Ban
+        row: true
+        danger: true
+        confirm: "Ban {{.Row.player}}? They cannot rejoin until unbanned."
+        console: "/ban {{.Row.player}} Banned by an admin"
+  - id: status
+    name: Status
+    description: How many players are on, out of the server's slots.
+    list:
+      console: /stats
+      pattern: 'Players online: (?P<online>\d+) / (?P<slots>\d+)'
+      columns:
+        - { name: online, label: Online }
+        - { name: slots, label: Slots }
+  - id: server
+    name: Server
+    description: Messages, saves and bans, sent to the server's console.
+    actions:
+      - id: announce
+        name: Announce
+        description: Posted in chat to everyone online.
+        inputs:
+          - { name: message, label: Message, default: "" }
+        console: "/announce {{.Inputs.message}}"
+      - id: save
+        name: Save world
+        console: /autosavenow
+      - id: unban
+        name: Unban a player
+        inputs:
+          - { name: player, label: Player, description: Their Vintage Story player name., default: "", forbidden_chars: " /" }
+        confirm: "Unban {{.Inputs.player}}?"
+        console: "/unban {{.Inputs.player}}"
+
+# The Admin tab (ADR-250, ADR-254: Yggdrasil 0.123): the server's numbers,
+# who is on with Kick and Ban beside each player, and Save and Announce as
+# buttons, sent to the same console. An operator allows the seed's console on
+# its Access page first.
+uses:
+  console: true
+
+scripts:
+  - id: admin
+    source_path: scripts/admin.star
+
+panels:
+  - id: admin
+    name: Admin
+    description: The server's numbers, who is on, and the everyday actions, sent to the server's console.
+    tab: server
+    body:
+      - alert: { tone: info, text: Start the server to see who is on and to use these. }
+        show_when: { state: stopped }
+      - stats:
+          - { label: Online, script: admin.status, column: Online }
+          - { label: Slots, script: admin.status, column: Slots }
+          - { label: Ticks per second, script: admin.status, column: Ticks }
+          - { label: Up for, script: admin.status, column: Uptime }
+        show_when: { state: running }
+        refresh: 60s
+      - grid:
+          columns: 2
+          body:
+            - card:
+                title: Players online
+                body:
+                  - table:
+                      script: admin.players
+                      key: Player
+                      columns: [Player]
+                      empty: Nobody is on right now.
+                      actions:
+                        - { id: kick, label: Kick, script: admin.kick, confirm: "Kick this player?" }
+                        - { id: ban, label: Ban, script: admin.ban, danger: true, confirm: "Ban this player? They cannot rejoin until unbanned on the Tools tab." }
+                    refresh: 30s
+            - card:
+                title: Server
+                body:
+                  - actions:
+                      - { id: save, label: Save world, script: admin.save }
+                      - id: announce
+                        label: Announce
+                        script: admin.announce
+                        inputs:
+                          - { name: message, label: Message, description: Posted in chat to everyone online., default: "" }
+        show_when: { state: running }
+
+# The Overview (ADR-256: Yggdrasil 0.125): players first, then the server's
+# own cards.
+views:
+  server:
+    - cells:
+        - { span: 12, blocks: [resources] }
+    - cells:
+        - { span: 7, blocks: [players, history, containers, built-from] }
+        - { span: 5, blocks: [allocations, facts, backups] }

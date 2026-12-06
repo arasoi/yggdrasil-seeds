@@ -4,7 +4,7 @@ name: Palworld
 description: >
   Open-world survival and creature collection. Players catch and deploy Pals to
   fight, build and automate, alone or with up to 31 others on one server.
-version: "1.4.0"
+version: "1.5.0"
 
 # The base game's own Steam listing — distinct from 2394010, the dedicated
 # server tool app installed below. icon is the store's own portrait capsule
@@ -1722,3 +1722,62 @@ tools:
           - { name: steamid, label: Steam ID, description: "The player's SteamID64.", default: "", forbidden_chars: " ,;" }
         confirm: "Unban {{.Inputs.steamid}}?"
         rcon: "UnBanPlayer steam_{{.Inputs.steamid}}"
+
+# The Admin tab (ADR-250, ADR-254: Yggdrasil 0.123): who is on with Kick and
+# Ban beside each player, and Save and Broadcast as buttons, through the same
+# RCON as the tools above. An operator allows the seed's RCON on its Access
+# page first, and the server needs Enable RCON and a rebuild.
+uses:
+  rcon: true
+
+scripts:
+  - id: admin
+    source_path: scripts/admin.star
+
+panels:
+  - id: admin
+    name: Admin
+    description: Who is on, and the everyday actions, sent over RCON. Needs Enable RCON under Remote access in Settings.
+    tab: server
+    body:
+      - alert: { tone: info, text: Start the server to see who is on and to use these. }
+        show_when: { state: stopped }
+      - grid:
+          columns: 2
+          body:
+            - card:
+                title: Players online
+                body:
+                  - table:
+                      script: admin.players
+                      key: Steam ID
+                      columns: [Player, Steam ID]
+                      empty: Nobody is on right now.
+                      actions:
+                        - { id: kick, label: Kick, script: admin.kick, confirm: "Kick this player?" }
+                        - { id: ban, label: Ban, script: admin.ban, danger: true, confirm: "Ban this player? They cannot rejoin until unbanned on the Tools tab." }
+                    refresh: 30s
+            - card:
+                title: Server
+                body:
+                  - actions:
+                      - { id: save, label: Save world, script: admin.save }
+                      - id: broadcast
+                        label: Broadcast
+                        script: admin.broadcast
+                        inputs:
+                          - { name: message, label: Message, description: Shown to everyone online., default: "" }
+        show_when: { state: running }
+
+# The Overview (ADR-256: Yggdrasil 0.125): players first, then the server's
+# own cards; the fleet card shows how many are on (through RCON).
+views:
+  server:
+    - cells:
+        - { span: 12, blocks: [resources] }
+    - cells:
+        - { span: 7, blocks: [players, history, containers, built-from] }
+        - { span: 5, blocks: [allocations, facts, backups] }
+  card:
+    facts:
+      - { label: Online, tool: players }

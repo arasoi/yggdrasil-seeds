@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-06 (5)
+
+- **satisfactory 1.1.0**: Admin tools and an Admin tab over the server's own HTTPS API: the factory's status (session, players, tier, tick rate, paused), Save game, Run a console command and Shut down; the Admin tab shows the numbers and saves; the fleet card shows how many are on. Generate an API token in the game's Server Manager console (`server.GenerateAPIToken`) and paste it under Admin tools in Settings, and allow the seed's API on its Access page for the Admin tab. Needs yggd 0.128.0.
+
 ## 2026-12-06 (4)
 
 - **unturned 1.1.0**: Admin tools and an Admin tab, sent to the server's console: players online with Kick and Ban, Say, Save world, Make it day or night, and Unban. Allow the seed's console on its Access page for the Admin tab. Needs yggd 0.123.0.

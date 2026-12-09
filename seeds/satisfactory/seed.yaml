@@ -5,7 +5,7 @@ description: >
   Coffee Stain's open-world factory-building game. The dedicated server hosts
   one persistent session for you and your friends; the first player to connect
   claims it and sets the admin password from the game's own Server Manager.
-version: "1.0.1"
+version: "1.1.0"
 
 # Art comes from the base game's own Steam listing (526870): the dedicated
 # server tool app (1690800) has no store page of its own.
@@ -113,6 +113,22 @@ groups:
   - name: Network
     description: Connection timeouts. Worth raising only for players on poor links.
     collapsed: true
+  - name: Admin tools
+    description: >-
+      What Yggdrasil's Tools and Admin tabs sign in to the server's own API
+      with.
+
+variables:
+  - name: api_token
+    group: Admin tools
+    type: password
+    label: API token
+    description: >-
+      Lets the Tools and Admin tabs use the server's API. Generate one in the
+      game's Server Manager console with server.GenerateAPIToken and paste it
+      here. The tools stay unavailable while it is empty.
+    default: ""
+    editable: true
 
 settings:
   - name: max_players
@@ -145,3 +161,105 @@ settings:
     step: 1
     default: "20"
     to: { file: saved/Config/LinuxServer/Engine.ini, key: /Script/OnlineSubsystemUtils.IpNetDriver/ConnectionTimeout }
+
+# The server's own HTTPS API (ADR-258, ADR-260: Yggdrasil 0.128), on the game
+# port's TCP side. Its certificate is the server's own self-signed one, which
+# is fine: Yggdrasil reaches the port through the node's agent, never by a
+# name. Every call is POST /api/v1 with the function in the body and its
+# arguments under data. Authenticated by an API token (Admin tools in
+# Settings), generated in the game's Server Manager console.
+api:
+  port: api
+  base: /api
+  tls: true
+  auth:
+    bearer: "{{.Vars.api_token}}"
+
+# Admin tools (ADR-231), on the server's Tools tab.
+tools:
+  - id: status
+    name: Status
+    description: How the factory is doing, as the server reports it.
+    list:
+      http: { method: POST, path: /v1, json: { function: QueryServerState } }
+      rows: data.serverGameState
+      columns:
+        - { name: activeSessionName, label: Session }
+        - { name: numConnectedPlayers, label: Players }
+        - { name: playerLimit, label: Slots }
+        - { name: techTier, label: Tier }
+        - { name: averageTickRate, label: Tick rate }
+        - { name: isGamePaused, label: Paused }
+        - { name: totalGameDuration, label: Played (s) }
+  - id: server
+    name: Server
+    description: Saves, console commands and shutting down, through the server's API.
+    actions:
+      - id: save
+        name: Save game
+        inputs:
+          - { name: name, label: Save name, default: "yggdrasil", forbidden_chars: '/\:*?"<>|' }
+        http:
+          method: POST
+          path: /v1
+          json: { function: SaveGame, data.SaveName: "{{.Inputs.name}}" }
+      - id: command
+        name: Run a console command
+        description: Runs one of the server's console commands and shows what it answered.
+        inputs:
+          - { name: command, label: Command, default: "" }
+        http:
+          method: POST
+          path: /v1
+          json: { function: RunCommand, data.Command: "{{.Inputs.command}}" }
+      - id: shutdown
+        name: Shut down
+        danger: true
+        description: Stops the server process. Yggdrasil then shows it as stopped.
+        confirm: Shut the server down now?
+        http:
+          method: POST
+          path: /v1
+          json: { function: Shutdown }
+
+# The Admin tab (ADR-250, ADR-254): the factory's numbers, and Save game as a
+# button, through the same API. An operator allows the seed's API on its
+# Access page first.
+uses:
+  api: write
+
+scripts:
+  - id: admin
+    source_path: scripts/admin.star
+
+panels:
+  - id: admin
+    name: Admin
+    description: The factory's numbers and the everyday actions, through the server's API. Needs the API token under Admin tools in Settings.
+    tab: server
+    body:
+      - alert: { tone: info, text: Start the server to see its numbers and to use these. }
+        show_when: { state: stopped }
+      - stats:
+          - { label: Players, tool: status, column: numConnectedPlayers }
+          - { label: Slots, tool: status, column: playerLimit }
+          - { label: Tier, tool: status, column: techTier }
+          - { label: Tick rate, tool: status, column: averageTickRate }
+        show_when: { state: running }
+        refresh: 60s
+      - card:
+          title: Server
+          body:
+            - actions:
+                - id: save
+                  label: Save game
+                  script: admin.save
+                  inputs:
+                    - { name: name, label: Save name, default: "yggdrasil", forbidden_chars: '/\:*?"<>|' }
+        show_when: { state: running }
+
+# The fleet card shows how many are on.
+views:
+  card:
+    facts:
+      - { label: Online, tool: status, column: numConnectedPlayers }

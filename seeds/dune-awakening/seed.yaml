@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.23.0"
+version: "0.24.0"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -261,6 +261,16 @@ containers:
   - role: admin-rmq
     name: Admin RabbitMQ
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2196818-0-shipping", loaded: true }
+    # Start order (the battlegroup's own): the database is up and its schema
+    # applied (db-init) before either broker, both brokers before the text
+    # router, the text router before the director, the gateway and every map.
+    # A broker does not read the database itself; the order is kept so a
+    # battlegroup always comes up the same way and a failed migration stops
+    # everything after it instead of leaving brokers up beside a broken
+    # database.
+    depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: db-init, condition: completed }
     env:
       RMQ_AUTH_BACKEND_1: cache
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
@@ -287,6 +297,16 @@ containers:
   - role: game-rmq
     name: Game RabbitMQ
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2196818-0-shipping", loaded: true }
+    # Start order (the battlegroup's own): the database is up and its schema
+    # applied (db-init) before either broker, both brokers before the text
+    # router, the text router before the director, the gateway and every map.
+    # A broker does not read the database itself; the order is kept so a
+    # battlegroup always comes up the same way and a failed migration stops
+    # everything after it instead of leaving brokers up beside a broken
+    # database.
+    depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: db-init, condition: completed }
     env:
       RMQ_AUTH_BACKEND_1: cache
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
@@ -738,7 +758,20 @@ containers:
       Whether a battlegroup actually needs this running for ordinary play,
       or only for cross-zone travel, is not yet confirmed.
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    # Start order: a map starts last, once the database is migrated, both
+    # brokers are healthy, the partitions are filled, and the text router,
+    # gateway and director are up. These maps run in the services server's
+    # pod, where the game is not, so the edge to it below is dropped there
+    # and these are what keep the order (ADR-228).
     depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: admin-rmq, condition: healthy }
+      - { role: game-rmq, condition: healthy }
+      - { role: db-init, condition: completed }
+      - { role: partitions, condition: completed }
+      - { role: text-router, condition: started }
+      - { role: gateway, condition: started }
+      - { role: director, condition: started }
       - { role: game, condition: started }
     # The game's settings files, which the line below copies into the game's
     # own directory as the primary's does (yggdrasil ADR-242).
@@ -780,7 +813,20 @@ containers:
     name: Arrakeen
     description: The Arrakeen social hub -- a fixed, named map zone rather than a repeated Survival dimension.
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    # Start order: a map starts last, once the database is migrated, both
+    # brokers are healthy, the partitions are filled, and the text router,
+    # gateway and director are up. These maps run in the services server's
+    # pod, where the game is not, so the edge to it below is dropped there
+    # and these are what keep the order (ADR-228).
     depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: admin-rmq, condition: healthy }
+      - { role: game-rmq, condition: healthy }
+      - { role: db-init, condition: completed }
+      - { role: partitions, condition: completed }
+      - { role: text-router, condition: started }
+      - { role: gateway, condition: started }
+      - { role: director, condition: started }
       - { role: game, condition: started }
     # The game's settings files, which the line below copies into the game's
     # own directory as the primary's does (yggdrasil ADR-242).
@@ -822,7 +868,20 @@ containers:
     name: Harko Village
     description: The Harko Village social hub, the Harkonnen counterpart to the Atreides hub.
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    # Start order: a map starts last, once the database is migrated, both
+    # brokers are healthy, the partitions are filled, and the text router,
+    # gateway and director are up. These maps run in the services server's
+    # pod, where the game is not, so the edge to it below is dropped there
+    # and these are what keep the order (ADR-228).
     depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: admin-rmq, condition: healthy }
+      - { role: game-rmq, condition: healthy }
+      - { role: db-init, condition: completed }
+      - { role: partitions, condition: completed }
+      - { role: text-router, condition: started }
+      - { role: gateway, condition: started }
+      - { role: director, condition: started }
       - { role: game, condition: started }
     # The game's settings files, which the line below copies into the game's
     # own directory as the primary's does (yggdrasil ADR-242).
@@ -864,7 +923,20 @@ containers:
     name: Deep Desert
     description: The Deep Desert, the shared PvP map beyond the Hagga Basin.
     image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    # Start order: a map starts last, once the database is migrated, both
+    # brokers are healthy, the partitions are filled, and the text router,
+    # gateway and director are up. These maps run in the services server's
+    # pod, where the game is not, so the edge to it below is dropped there
+    # and these are what keep the order (ADR-228).
     depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: admin-rmq, condition: healthy }
+      - { role: game-rmq, condition: healthy }
+      - { role: db-init, condition: completed }
+      - { role: partitions, condition: completed }
+      - { role: text-router, condition: started }
+      - { role: gateway, condition: started }
+      - { role: director, condition: started }
       - { role: game, condition: started }
     # The game's settings files, which the line below copies into the game's
     # own directory as the primary's does (yggdrasil ADR-242).

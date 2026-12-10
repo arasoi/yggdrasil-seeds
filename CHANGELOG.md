@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-10
+
+- **dune-awakening 0.24.0**: Start order made explicit and complete: the database is up and its schema applied, then both RabbitMQ brokers, then the text router, then the director and gateway, then every map. The brokers now wait for the database step, and Overmap, Arrakeen, Harko Village and the Deep Desert wait for all of them (they had waited only for the game, which is not in the services server's pod, so nothing ordered them). The text router and gateway still wait for "started", not "healthy". With yggd 0.133.0 the services server lists Required services, Maps and Add-ons separately.
+
 ## 2026-12-06 (5)
 
 - **satisfactory 1.1.0**: Admin tools and an Admin tab over the server's own HTTPS API: the factory's status (session, players, tier, tick rate, paused), Save game, Run a console command and Shut down; the Admin tab shows the numbers and saves; the fleet card shows how many are on. Generate an API token in the game's Server Manager console (`server.GenerateAPIToken`) and paste it under Admin tools in Settings, and allow the seed's API on its Access page for the Admin tab. Needs yggd 0.128.0.

@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-10 (2)
+
+- **dune-awakening 0.24.1**: A battlegroup whose build carries a database schema patch no longer stops at the database step. Funcom's updater failed with `schema "ygg" does not exist` as soon as the Market add-on had put its tables in the game's database; the step now sets the market's schema aside while the update runs and restores it after, so the market's settings and price list survive. Written from the failing log, not yet run against the image.
+
 ## 2026-12-10
 
 - **dune-awakening 0.24.0**: Start order made explicit and complete: the database is up and its schema applied, then both RabbitMQ brokers, then the text router, then the director and gateway, then every map. The brokers now wait for the database step, and Overmap, Arrakeen, Harko Village and the Deep Desert wait for all of them (they had waited only for the game, which is not in the services server's pod, so nothing ordered them). The text router and gateway still wait for "started", not "healthy". With yggd 0.133.0 the services server lists Required services, Maps and Add-ons separately.

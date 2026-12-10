@@ -11,7 +11,7 @@ description: >
   one container. Built to match Funcom's own setup (scripts/setup in the
   depot), which runs the same images under Kubernetes operators; see the
   block comment above `containers:`.
-version: "0.24.0"
+version: "0.24.1"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -379,8 +379,16 @@ containers:
     # is that installation. --no-backup: the image has no pg_dump, so the
     # tool's own pre-update dump would fail; the backup hook on the postgres
     # container above is what backs this database up.
+    #
+    # Run through configs/db_init.py, which sets the market add-on's schema
+    # (ygg) aside while updatedb runs and restores it after: when a build
+    # carries a schema patch, updatedb replays a dump of the live database
+    # into a temporary one and fails with `schema "ygg" does not exist` on any
+    # schema that is not its own (seen on build 2201293, where it stopped the
+    # whole battlegroup). Not seen working yet: written from that log, not run
+    # against the image.
     command: >-
-      updatedb.py --unattended
+      /ygg/db_init.py --unattended
       --postgres-installation /usr
       --no-backup
       --host postgres:5432
@@ -390,6 +398,14 @@ containers:
       --admin-user dune
       --admin-password {{shellquote .Vars.db_password}}
       --admin-database {{shellquote .Vars.db_name}}
+    env:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: dune
+      PGPASSWORD: "{{.Vars.db_password}}"
+      PGDATABASE: "{{.Vars.db_name}}"
+    volumes:
+      - { from: ygg, to: /ygg }
 
   - role: partitions
     name: World partitions
@@ -1985,6 +2001,7 @@ config:
     - { path: volumes/game-rmq/ygg/enabled_plugins, source_path: configs/rabbitmq-enabled-plugins, manage: always }
     - { path: volumes/director/conf/director.ini, source_path: configs/director.ini, manage: always }
     - { path: volumes/gateway/conf/gateway.ini, source_path: configs/gateway.ini, manage: always }
+    - { path: volumes/db-init/ygg/db_init.py, source_path: configs/db_init.py, manage: always }
     - { path: volumes/partitions/ygg/sync_partitions.py, source_path: configs/sync_partitions.py, manage: always }
     - { path: volumes/partitions/ygg/director.ini, source_path: configs/director.ini, manage: always }
     - { path: volumes/sietch/ygg/register_sietch.py, source_path: configs/register_sietch.py, manage: always }

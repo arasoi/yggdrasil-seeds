@@ -5,7 +5,7 @@ description: >
   Dedicated server for ARK Survival Ascended. Several maps can share one copy
   of the game files and a cluster volume, so players keep their characters and
   items when they travel between maps.
-version: "5.14.1"
+version: "5.15.0"
 
 # The base game's own Steam listing — distinct from 2430930, the
 # SteamCMD-only dedicated-server tool app installed below, which has no
@@ -321,6 +321,61 @@ variables:
   # old default now resolves to empty, which per the note above means RCON
   # does not bind and admin is off until an operator sets one.
   - { name: admin_password, label: Admin password, description: "For RCON and the in-game admin commands. Generated when the server is created.", type: password, generate: password, editable: true }
+
+  # Admins. ASA reads ShooterGame/Saved/AllowedCheaterAccountIDs.txt: the
+  # players listed there can use admin (cheat) commands automatically, as if
+  # they had typed `enablecheats`, and need no admin password. One id per
+  # line, and it is the 32-character EOS id, not a SteamID64 -- the same id
+  # the Players online tool and the console's join lines show
+  # (ark.wiki.gg/wiki/Server_configuration, "Administrator Whitelisting",
+  # read 2026-12-15). The ASE file of a similar name, AllowedCheaterSteamIDs,
+  # does nothing here.
+  #
+  # Two variables rather than one, so a cluster can be both shared and
+  # extended: a member's own value replaces the cluster's for the same name,
+  # so with one variable, adding a single map-specific admin would mean
+  # retyping the whole cluster list on that map. admin_ids is stored once on
+  # the cluster page for every map; server_admin_ids is per_server, never
+  # offered on the cluster page, and the file holds both lists. A server
+  # outside a cluster simply has two boxes.
+  #
+  # Variables, not settings, because a setting must name a file key, an env
+  # var or an arg as its destination and this one feeds a whole file
+  # (configs/AllowedCheaterAccountIDs.txt.tmpl). Saving either rebuilds the
+  # server, like any variable.
+  #
+  # forbidden_chars keeps each id to letters and digits and the separating
+  # commas: the value is written into a file line by line, so a space or a
+  # quote would end up inside an id and the player would silently not be an
+  # admin.
+  #
+  # NOT VERIFIED AGAINST A RUNNING SERVER: the file name and folder are from
+  # the wiki, not from a server this seed started with an admin listed. Nor is
+  # it known whether the game reads the file at start or each time a player
+  # joins; the rebuild a save causes restarts the server either way.
+  - name: admin_ids
+    label: Admins
+    group: Admins
+    description: >-
+      EOS ids of the players who can use admin commands, without an admin
+      password. Add one id at a time. On a cluster this list is shared by
+      every map. Find a player's id on the Admin tab or the Players online
+      tool, or with `whoami` in the game's console (the OSS Id).
+    type: tags
+    default: ""
+    editable: true
+    forbidden_chars: " \t\"'\\;$`&|<>()"
+  - name: server_admin_ids
+    label: Extra admins on this server
+    group: Admins
+    description: >-
+      Additional admins for this server alone, on top of the cluster's list.
+      The server's admin file holds both.
+    type: tags
+    default: ""
+    editable: true
+    per_server: true
+    forbidden_chars: " \t\"'\\;$`&|<>()"
   # Default is BattlEye ON (empty true_value -- no flag needed), matching
   # both Pelican's BATTLE_EYE=1 default and AMP's "Disable BattlEye"
   # defaulting unchecked, both running the same Proton stack this seed
@@ -463,6 +518,8 @@ variables:
 groups:
   - name: Server
     description: Identity, passwords, and how often the world is written to disk.
+  - name: Admins
+    description: Players who can use admin commands, without an admin password.
   - name: Mods
     description: CurseForge mods, loaded when the server starts.
   - name: Rules and access
@@ -2347,6 +2404,14 @@ config:
       parser: ini
       manage: patch
       importable: true
+    # The admin list (see the admin_ids variable). Written whole on every
+    # rebuild, so the file is exactly the two lists and removing a player from
+    # them revokes admin on the next start; a hand edit to this one file is
+    # overwritten. Under saved/, which is the server's own writable Saved
+    # directory, not the read-only install.
+    - path: saved/AllowedCheaterAccountIDs.txt
+      source_path: configs/AllowedCheaterAccountIDs.txt.tmpl
+      manage: always
 
 # Readiness is a declared mode now, not a substring, and the pattern is a Go
 # regular expression. This one is verified verbatim against a live server:

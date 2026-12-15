@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-15
+
+- **ark-survival-ascended 5.15.0**: An Admins group in Settings. Add players by their EOS id and they can use admin commands without the admin password. On a cluster's page the list is shared by every map; each server can add its own extra admins on top, and the server's admin file (`AllowedCheaterAccountIDs.txt`) holds both. Removing an id revokes admin on the next start. Saving rebuilds the server, as any setting does. Written from the ARK wiki, not yet run against a live server: the file's name and folder are the wiki's, and it is not known whether the game reads it at start or on each join.
+
 ## 2026-12-10 (2)
 
 - **dune-awakening 0.24.1**: A battlegroup whose build carries a database schema patch no longer stops at the database step. Funcom's updater failed with `schema "ygg" does not exist` as soon as the Market add-on had put its tables in the game's database; the step now sets the market's schema aside while the update runs and restores it after, so the market's settings and price list survive. Written from the failing log, not yet run against the image.

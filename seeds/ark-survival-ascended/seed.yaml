@@ -5,7 +5,7 @@ description: >
   Dedicated server for ARK Survival Ascended. Several maps can share one copy
   of the game files and a cluster volume, so players keep their characters and
   items when they travel between maps.
-version: "5.15.0"
+version: "5.15.1"
 
 # The base game's own Steam listing — distinct from 2430930, the
 # SteamCMD-only dedicated-server tool app installed below, which has no
@@ -344,6 +344,13 @@ variables:
   # (configs/AllowedCheaterAccountIDs.txt.tmpl). Saving either rebuilds the
   # server, like any variable.
   #
+  # Plain text, comma-separated with no spaces, like mods below, and not the
+  # chip-style `tags` control: that control joins its words with ", " (a space
+  # after each comma), and a template has no way to trim, so every id after
+  # the first would be written to the file with a leading space and the player
+  # would silently not be an admin. Found live on 5.15.0, where the form also
+  # refused the second id because a space is in forbidden_chars.
+  #
   # forbidden_chars keeps each id to letters and digits and the separating
   # commas: the value is written into a file line by line, so a space or a
   # quote would end up inside an id and the player would silently not be an
@@ -358,10 +365,11 @@ variables:
     group: Admins
     description: >-
       EOS ids of the players who can use admin commands, without an admin
-      password. Add one id at a time. On a cluster this list is shared by
-      every map. Find a player's id on the Admin tab or the Players online
-      tool, or with `whoami` in the game's console (the OSS Id).
-    type: tags
+      password, separated by commas with no spaces, for example
+      0002f076de9946db908e1c6ec0e9d293,00023c5edcbc49e985b02e9db4d03bc3. On a
+      cluster this list is shared by every map. Find a player's id on the
+      Admin tab or the Players online tool, or with `whoami` in the game's
+      console (the OSS Id).
     default: ""
     editable: true
     forbidden_chars: " \t\"'\\;$`&|<>()"
@@ -369,9 +377,8 @@ variables:
     label: Extra admins on this server
     group: Admins
     description: >-
-      Additional admins for this server alone, on top of the cluster's list.
-      The server's admin file holds both.
-    type: tags
+      Additional admins for this server alone, on top of the cluster's list,
+      separated by commas with no spaces. The server's admin file holds both.
     default: ""
     editable: true
     per_server: true

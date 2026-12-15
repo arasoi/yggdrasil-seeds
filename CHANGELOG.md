@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-15 (2)
+
+- **ark-survival-ascended 5.15.1**: The admin lists are plain text again, ids separated by commas with no spaces, like the mod list. The chip-style box added in 5.15.0 refused a second id and, had it accepted one, would have written it into the admin file with a leading space, so only the first admin would have worked. A list saved under 5.15.0 needs no change.
+
 ## 2026-12-15
 
 - **ark-survival-ascended 5.15.0**: An Admins group in Settings. Add players by their EOS id and they can use admin commands without the admin password. On a cluster's page the list is shared by every map; each server can add its own extra admins on top, and the server's admin file (`AllowedCheaterAccountIDs.txt`) holds both. Removing an id revokes admin on the next start. Saving rebuilds the server, as any setting does. Written from the ARK wiki, not yet run against a live server: the file's name and folder are the wiki's, and it is not known whether the game reads it at start or on each join.

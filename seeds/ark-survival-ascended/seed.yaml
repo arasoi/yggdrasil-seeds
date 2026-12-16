@@ -5,7 +5,7 @@ description: >
   Dedicated server for ARK Survival Ascended. Several maps can share one copy
   of the game files and a cluster volume, so players keep their characters and
   items when they travel between maps.
-version: "5.15.1"
+version: "5.16.0"
 
 # The base game's own Steam listing — distinct from 2430930, the
 # SteamCMD-only dedicated-server tool app installed below, which has no
@@ -2470,16 +2470,24 @@ stop:
 #   SurvivorOne [UniqueNetId:12345678901234567890123456789012 Platform:Steam] joined this ARK!
 #   SurvivorOne [UniqueNetId: Platform:None] left this ARK!
 #
-# That id is deliberately not captured. It is a 32-character hex EOS
-# (Epic Online Services) Product User ID, not a SteamID64 -- ASA
-# authenticates every player through EOS under the hood, even a Steam
-# client, so a real SteamID64 never appears here regardless of platform.
-# It is also frequently blank, especially on leave (`Platform:None` above
-# is a real, currently-running server's own leave line) -- an id this
-# unreliable, with no consumer once captured, is not worth the schema
-# surface. `.+?` non-greedy up to the literal ` [UniqueNetId:` is what
+# On join that id is captured as `account`: a 32-character hex EOS (Epic
+# Online Services) Product User ID, which is the one stable identity ASA
+# gives a server. It is not a SteamID64 -- ASA authenticates every player
+# through EOS under the hood, even a Steam client (`Platform:None` is what a
+# Steam client prints too), so a real SteamID64 never appears anywhere the
+# server can read. The control plane remembers it per game, shows it beside
+# the name, and lets an operator attach a Steam ID to it by hand.
+#
+# The group is optional (`?`) so a join line whose id is blank still lists
+# the player by name, as before. The leave rule captures nothing: the id is
+# frequently blank on leave (`Platform:None` above is a real, currently
+# running server's own leave line), and the player is matched back to their
+# join by name. `.+?` non-greedy up to the literal ` [UniqueNetId:` is what
 # lets the bracket (present on every real line, empty or not) anchor the
 # match regardless of what it contains.
+#
+# Needs Yggdrasil 0.134.0: an older control plane does not know the
+# `account` group and skips the whole seed at load.
 #
 # Sourced from CubeCoders AMP's production ark-sa template (a widely-run
 # commercial hosting panel's own Console.UserJoinRegex/UserLeaveRegex,
@@ -2503,7 +2511,7 @@ logs:
   values:
     - { name: game_version, label: "Game version", version: true, pattern: 'ARK Version: (\S+)' }
   events:
-    - { event: join,  pattern: '\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}: (?P<player>.+?) \[UniqueNetId:[^\]]*\] joined this ARK!' }
+    - { event: join,  pattern: '\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}: (?P<player>.+?) \[UniqueNetId:(?P<account>[0-9a-fA-F]{32})?[^\]]*\] joined this ARK!' }
     - { event: leave, pattern: '\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}: (?P<player>.+?) \[UniqueNetId:[^\]]*\] left this ARK!' }
 
 backup:

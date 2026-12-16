@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-16
+
+- **ark-survival-ascended 5.16.0**: A player's EOS id is now recorded when they join, shown beside their name in the player lists, and kept on the new Players -> Known players page with the servers they have played on. ASA never tells a server a Steam ID, so an operator attaches one there by hand. Needs Yggdrasil 0.134.0 or newer: update the control plane before installing this.
+
 ## 2026-12-15 (2)
 
 - **ark-survival-ascended 5.15.1**: The admin lists are plain text again, ids separated by commas with no spaces, like the mod list. The chip-style box added in 5.15.0 refused a second id and, had it accepted one, would have written it into the admin file with a leading space, so only the first admin would have worked. A list saved under 5.15.0 needs no change.

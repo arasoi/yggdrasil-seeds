@@ -5,7 +5,7 @@ description: >
   Coffee Stain's open-world factory-building game. The dedicated server hosts
   one persistent session for you and your friends; the first player to connect
   claims it and sets the admin password from the game's own Server Manager.
-version: "1.1.0"
+version: "1.1.1"
 
 # Art comes from the base game's own Steam listing (526870): the dedicated
 # server tool app (1690800) has no store page of its own.
@@ -60,7 +60,12 @@ containers:
       # The game port carries gameplay on UDP and the server's HTTPS API (which
       # the client's Server Manager talks to) on TCP, on the same number.
       - { name: game, protocol: udp, default: 7777, kind: game }
-      - { name: api, protocol: tcp, offset_from: game, offset: 0, kind: web }
+      # Not kind: web, which Yggdrasil publishes on the node's loopback only:
+      # the game client has to reach this port itself, to add, claim and manage
+      # the server. The API does its own sign-in (admin password or token) over
+      # TLS; until somebody claims a new server, whoever connects first can.
+      # Not yet checked with a game client since that rule came in.
+      - { name: api, protocol: tcp, offset_from: game, offset: 0, kind: other }
       # Added in 1.1: the initial client handshake, TCP.
       - { name: reliable, protocol: tcp, default: 8888, kind: other }
 

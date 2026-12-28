@@ -50,20 +50,20 @@ but since they are already built there is nothing left to track for them.
 No Proton/Wine required for any of these. Sorted alphabetically; `376030`
 (ARK: Survival Evolved), `2394010` (Palworld), `896660` (Valheim), `294420`
 (7 Days to Die), `258550` (Rust), `232250` (Team Fortress 2), `4020`
-(Garry's Mod) and `222860` (Left 4 Dead 2) are already built and left off
+(Garry's Mod), `222860` (Left 4 Dead 2), `1690800` (Satisfactory), `380870`
+(Project Zomboid), `1169370` (Necesse), `1963720` (Core Keeper), `1110390`
+(Unturned), `3017300` (Soulmask), `1874900` (Arma Reforger), `1026340` (Barotrauma), `730` (Counter-Strike 2), `232130` (Killing Floor 2), `629800` (MORDHAU), `2728330` (HumanitZ), `343050` (Don't Starve Together), `996560` (SCP: Secret Laboratory), `1670340` (Craftopia), `1948160` (Euro Truck Simulator 2), `2239530` (American Truck Simulator), `403240` (Squad), `339010` (Rising World), `412680` (The Isle), `622970` (Pavlov VR)
+and `2334200` (The Front -- known broken, its Linux server crashes on
+start) are already built and left off
 this table.
 
 | Game | AppID |
 |---|---|
 | Action Half-Life | 90 |
 | Action: Source | 985050 |
-| American Truck Simulator | 2239530 |
 | ARMA 3 | 233780 |
-| Arma Reforger | 1874900 |
 | Assetto Corsa | 302550 |
-| Avorion | 565060 |
 | Ballistic Overkill | 416880 |
-| Barotrauma | 1026340 |
 | Base Defense | 817300 |
 | BATTALION: Legacy | 805140 |
 | Black Mesa: Deathmatch | 346680 |
@@ -73,30 +73,24 @@ this table.
 | Chivalry: Medieval Warfare | 220070 |
 | Codename CURE | 383410 |
 | Colony Survival | 748090 |
-| Core Keeper | 1963720 |
 | Counter-Strike 1.6 | 90 |
-| Counter-Strike 2 | 730 |
 | Counter-Strike: Condition Zero | 90 |
 | Counter-Strike: Global Offensive | 740 |
 | Counter-Strike: Source | 232330 |
-| Craftopia | 1670340 |
 | Day of Defeat | 90 |
 | Day of Defeat: Source | 232290 |
 | Day of Dragons | 1088320 |
 | Day of Infamy | 462310 |
 | DayZ | 223350 |
 | Deathmatch Classic | 90 |
-| Don't Starve Together | 343050 |
 | Double Action: Boogaloo | 317800 |
 | Dystopia | 17585 |
 | Eco | 739590 |
 | Empires Mod | 460040 |
-| Euro Truck Simulator 2 | 1948160 |
 | Fistful of Frags | 295230 |
 | Half-Life 2: Deathmatch | 232370 |
 | Half-Life Deathmatch: Source | 255470 |
 | Half-Life: Deathmatch | 90 |
-| HumanitZ | 2728330 |
 | Hurtworld | 405100 |
 | HYPERCHARGE: Unboxed | 1045940 |
 | Insurgency | 237410 |
@@ -107,36 +101,26 @@ this table.
 | Just Cause 2 | 261140 |
 | Just Cause 3 | 619960 |
 | Killing Floor | 215360 |
-| Killing Floor 2 | 232130 |
 | Left 4 Dead | 222840 |
 | Military Conflict: Vietnam | 1136190 |
-| MORDHAU | 629800 |
 | Natural Selection | 90 |
 | Natural Selection 2 | 4940 |
-| Necesse | 1169370 |
 | No More Room in Hell | 317670 |
 | NS2: Combat | 313900 |
 | Nuclear Dawn | 111710 |
 | Onset | 1204170 |
 | Operation: Harsh Doorstop | 950900 |
 | Opposing Force | 90 |
-| Pavlov VR | 622970 |
 | Pirates Vikings & Knights II | 17575 |
 | Project Cars | 332670 |
 | Project Cars 2 | 413770 |
-| Project Zomboid | 380870 |
 | Quake 4 | 2210 |
 | Quake Live | 349090 |
 | Red Orchestra: Ostfront 41-45 | 223250 |
 | Ricochet | 90 |
-| Rising World | 339010 |
-| Satisfactory | 1690800 |
-| SCP: Secret Laboratory | 996560 |
 | SCP: Secret Laboratory ServerMod | 786920 |
 | Soldat | 638500 |
-| Soulmask | 3017300 |
 | SourceForts Classic | 244310 |
-| Squad | 403240 |
 | Squad 44 (formerly Post Scriptum, same AppID) | 746200 |
 | Starbound | 211820 |
 | Stationeers | 600760 |
@@ -146,16 +130,33 @@ this table.
 | Team Fortress Classic | 90 |
 | Teeworlds | 380840 |
 | Terraria | 105600 |
-| The Front | 2334200 |
-| The Isle | 412680 |
 | The Specialists | 90 |
 | Tower Unite | 439660 |
-| Unturned | 1110390 |
 | Vampire Slayer | 90 |
 | Warfork | 1136510 |
 | Wurm Unlimited | 402370 |
 | Zombie Master: Reborn | 244310 |
 | Zombie Panic! Source | 17505 |
+
+**Tried and parked (2026-11-20, inari).** These installed and ran but did not reach a
+usable server; each needs another look before a seed is worth writing:
+
+- **Counter-Strike: Source (232330)** -- only a 32-bit `srcds_linux` ships (no 64-bit build,
+  unlike Team Fortress 2). It starts and binds its ports but always logs "Unable to load Steam
+  support library" and drops to LAN-only mode. Unchanged by the staged `~/.steam/sdk32`
+  steamclient first on the library path, extra i386 libraries, `srcds_run`, or dropping `-ip`.
+- **Insurgency: Sandstorm (581330)** -- the Linux depot (581333, build of 2026-10-14) ships
+  `pakchunk0` and `pakchunk10`-`28` but no `pakchunk1`-`9`, and every scenario, from the
+  server's own rotation list, fails with "Unable to load scenario asset" (state `LoadError`),
+  read-only or read-write.
+- **Stationeers (600760)** -- needs `-settingspath` (the settings file and save path otherwise
+  sit beside the read-only executable) and `-file start <name> <world>` (the egg's
+  `-loadlatest` is gone); it also writes `modconfig.xml` beside the executable. Even read-write
+  and with `-batchmode -nographics`, it idles at about 4% CPU after scene setup and never
+  binds its ports or loads a world.
+- **Eco (739590)** -- SteamCMD answers "Missing configuration" for an anonymous login every
+  time, with and without the platform and bitness pins (not the transient kind, which a retry
+  clears). The depot is most likely not available anonymously; it needs checking with an account.
 
 **A shared AppID is not a typo.** `90` is the classic GoldSrc "Half-Life
 Dedicated Server" tool — a dozen mods above install through it and then need

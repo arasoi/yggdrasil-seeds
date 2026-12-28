@@ -8,10 +8,10 @@ description: >
   director, chat routing, PostgreSQL and two RabbitMQ brokers) ships as
   Funcom's own pre-built container image inside the SteamCMD-downloaded
   self-host package, rather than as raw game files this seed installs into
-  one container. See the block comment above `containers:` below for how
-  those images actually reach a node -- confirmed live and no longer this
-  seed's blocker, though the seed itself has still never been provisioned.
-version: "0.3.1"
+  one container. Built to match Funcom's own setup (scripts/setup in the
+  depot), which runs the same images under Kubernetes operators; see the
+  block comment above `containers:`.
+version: "0.24.2"
 
 branding:
   # The base game's own Steam app id, for branding only -- distinct from the
@@ -53,6 +53,13 @@ install:
     # loaded once and shared by both admin-rmq and game-rmq -- loading is a
     # node-local image-store operation, not a per-container one, so a second
     # container referencing the same ref needs no second step.
+    # The battlegroup images' tag follows Funcom's build: Steam build
+    # 27097813 (1.6) ships them as 2196818-0-shipping (images/battlegroup/
+    # version.txt, read 2026-12-04), 26591491 shipped 2181988-0-shipping and
+    # the build this seed was first written against 2064155-0-shipping. A load
+    # step loads whatever tag the tarball carries, so when Funcom updates the
+    # depot, every `ref:` below must move with it or provisioning fails with
+    # "not present locally". igw-postgres keeps its own pinned tag.
     - op: load_image
       from: images/prerequisites/igw-postgres.tar
       name: "PostgreSQL image (igw-postgres)"
@@ -82,8 +89,14 @@ install:
     # no second install mechanism for a companion tool. Pinned to a specific
     # verified release rather than "latest", matching every other pinned
     # download in this catalog.
+    # v0.49.0 is the first release that reads the 1.5.3 game schema (Funcom
+    # replaced encrypted_accounts.platform_id and dropped dune.get_solaris_id);
+    # v0.48.2 failed its GM account and every player-stats query against it,
+    # seen live on build 2181988. The sha256 is the one the release's own
+    # checksums.txt publishes.
     - op: download
-      url: "https://github.com/Icehunter/dune-admin/releases/download/v0.48.2/dune-admin_linux_amd64.tar.gz"
+      url: "https://github.com/Icehunter/dune-admin/releases/download/v0.49.5/dune-admin_linux_amd64.tar.gz"
+      sha256: 82c705d4aa31de42f6cf8b9f6fcfe6f2aabc7782270f975b711625fd911c11f3
       into: dune-admin.tar.gz
       name: "Director panel (dune-admin)"
     - op: extract
@@ -98,51 +111,104 @@ server:
     # (.../DuneSandbox/Saved) -- not yet confirmed against this seed's own
     # SteamCMD-downloaded layout, since that has not been inspected directly.
     - { from: saved, to: /home/dune/server/DuneSandbox/Saved }
+    # The game's settings files (settings: below), kept out of Saved: the map
+    # server's run.sh chowns Saved to its own dune user at every start, after
+    # which the agent can no longer write there (seen live on 0.7.0, a rebuild
+    # failing with "permission denied"). The primary's command copies them
+    # into Saved/UserSettings as root before run.sh starts.
+    - { from: usersettings, to: /ygg-usersettings }
+
+# A battlegroup with more than one Sietch is a cluster (ADR-228): its first
+# member, the host, runs everything a battlegroup shares (the services below)
+# and Sietch 1; every other member runs only its own Sietch's map server and
+# the step that registers it, reaching the host's database and brokers over
+# the cluster's shared network by the same names a standalone server uses.
+# The battlegroup's values (token, region, id, database name and password)
+# are the cluster's; each Sietch's name, password and game settings default
+# to the cluster's and can be set per member. A server outside a cluster is a
+# battlegroup of one Sietch, exactly as before.
+cluster:
+  supported: true
+  # Required by the format; nothing in this game reads a shared directory.
+  mount: /cluster
+  network: shared
+  # The services run on a server of their own (ADR-230), "<cluster>
+  # services", with the director as its pod's primary: nothing reaches the
+  # director by name (the database and brokers are reached as postgres,
+  # game-rmq and admin-rmq), and a pod's primary is named primary. Every
+  # Sietch, the first included, then runs only its own map server, so one
+  # restarts or rebuilds without taking the battlegroup down. A battlegroup
+  # made before this keeps its services on its host until converted from
+  # the cluster's page.
+  services_primary: director
+  services:
+    - postgres
+    - admin-rmq
+    - game-rmq
+    - db-init
+    - partitions
+    - gateway
+    - director
+    - text-router
+    - overmap
+    - arrakeen
+    - harko-village
+    - deep-desert
+    - director-panel
+    - igwo-probe
+    - market
+  # The maps every Sietch's players travel to, shown on the cluster's page
+  # beside the Sietches (ADR-229).
+  shared_servers:
+    - arrakeen
+    - harko-village
+    - deep-desert
+  # Funcom's director starts the battlegroup's other 32 maps (dungeons, story
+  # and faction instances; build 27097813 added The Facility and the
+  # Shipwreck event) on demand through its Kubernetes operator. Their ports
+  # are held on the services server (ADR-229). With igwo-probe answering
+  # the director, every map it asks for is a row of the wanted-maps tool,
+  # and Yggdrasil runs one copy of the map container per row (ADR-247).
+  on_demand:
+    servers: 32
+    ports:
+      - { name: map-port, protocol: udp }
+      - { name: map-igw, protocol: udp }
+    container: map
+    wanted: wanted-maps
+    label: map
 
 # ---------------------------------------------------------------------------
-# HOW THESE IMAGES ACTUALLY REACH A NODE -- RESOLVED, CONFIRMED LIVE
+# HOW THIS SEED MIRRORS FUNCOM'S OWN SETUP
 #
-# A real community Docker Compose deployment (snapetech/DuneAwakeningSelfHost)
-# showed every core service below referencing an image under Funcom's own
-# private registry, e.g. registry.funcom.com/funcom/self-hosting/seabass-
-# server:${DUNE_IMAGE_TAG}. registry.funcom.com does not resolve in public
-# DNS at all -- confirmed directly, not inferred -- so these were never meant
-# to be pulled from anywhere at runtime. The theory was that the SteamCMD
-# package bundles real `docker save` tarballs for each one, meant to be
-# `docker load`-ed locally rather than pulled.
+# The depot (app 4754530) ships every service as a `docker save` tarball under
+# images/, loaded by the load_image steps above, plus Funcom's own setup under
+# scripts/. Funcom's setup.sh installs k3s and four Kubernetes operators;
+# scripts/setup/world.sh then fills scripts/setup/templates/world-template.yaml
+# (a BattleGroup resource) and the operators turn it into these containers.
+# Yggdrasil runs the containers itself, so this seed does what the template
+# and the operators do:
 #
-# That theory is now proven, not just plausible. Pulling this seed's own app
-# id (4754530) with SteamCMD produced real files under images/ --
-# images/battlegroup/{server,server-gateway,server-rabbitmq,server-text-
-# router,server-bg-director,server-db-utils}.tar and
-# images/prerequisites/igw-postgres.tar -- and `podman load -i` on each of
-# the seven loaded cleanly and reported real, working image names, matching
-# the registry.funcom.com refs above exactly (igw-postgres's already-pinned
-# tag matched precisely) and resolving every build tag to one shared value:
-# 2064155-0-shipping (a Perforce changelist plus an Unreal build-config
-# suffix, coherent across every battlegroup service). The six
-# images/operators/*.tar and six images/prerequisites/*.tar beyond
-# igw-postgres are Funcom's own official k3s-based packaging, confirmed
-# unnecessary for this path -- both the community deployment and CubeCoders
-# AMP run the battlegroup services directly under plain Docker Compose, no
-# Kubernetes involved.
+#   - battlegroup name: world.sh's sh-<token HostId, lowercase>-<6 random a-z>.
+#     Derived here from the token, the suffix from the server id mapped onto
+#     letters; FLS refuses a suffix with a digit (seen live).
+#   - region: world.sh offers Asia, Europe, North America, Oceania, South
+#     America; it goes to -FarmRegion and BATTLEGROUP_REGION_NAME.
+#   - world partitions: the template's worldPartitions list, which Funcom's
+#     database operator writes into world_partition. The partitions container
+#     reads it from the installed template on every start.
+#   - message queues: the template's admin and game MessageQueue configs, the
+#     game one TLS only, both authenticating logins against the text router.
+#   - director.ini: copied from the template; the partitions step warns in
+#     its log when Funcom's copy changes.
+#   - the authorization preset BattlegroupInternal on every service, and the
+#     gateway's public broker address (the operator's "Public" queue mode).
 #
-# yggdrasil itself had the two real gaps this seed's install steps needed
-# (ADR-155, merged): no op to load a tarball into the local image store, and
-# no way for a container's `image:` to reference one without an attempted
-# pull. Both now exist -- `op: load_image` below, and `loaded: true` on
-# every container that consumes one -- proven end to end in yggdrasil's own
-# conformance suite against a real Docker daemon, not merely designed.
-#
-# images/battlegroup/server-db-utils.tar is now understood and wired in
-# below as db-init: pulled apart and read directly, it is Funcom's own
-# PostgreSQL schema tool (initdb/startdb/updatedb, ~90 real .sql files that
-# are this game's actual schema), confirmed idempotent by its own
-# docstrings -- exactly the shape yggdrasil's ADR-156 (once: true, a
-# completed dependency condition) exists for. What is still open: none of
-# this has been proven against a real provision of *this* seed --
-# `ygg-seed validate`/`lint` pass, but no pod has actually been built and
-# started from it.
+# Image tags are pinned to the build the depot shipped (images/battlegroup/
+# version.txt: 2196818). From yggdrasil 0.112, with an agent at protocol 24,
+# a container runs whatever tag its install actually loaded (ADR-243), so a
+# depot update that retags them needs no change here; the pinned tags are
+# what runs for an install an older agent made.
 # ---------------------------------------------------------------------------
 
 containers:
@@ -172,16 +238,56 @@ containers:
       interval: 10s
       timeout: 5s
       retries: 12
+    # The data directory is archived while Postgres runs, so its files are
+    # tarred mid-write; this dump beside them is the consistent copy to
+    # restore from. It goes inside the volume because volumes are what the
+    # archive carries, and over the local socket, which the stock entrypoint
+    # trusts. Not yet run against a provisioned server.
+    backup:
+      pre: "pg_dump -U dune -Fc dune > /var/lib/postgresql/data/ygg-backup-dune.dump"
+      post: "rm -f /var/lib/postgresql/data/ygg-backup-dune.dump"
+    # Yggdrasil's built-in database tool signs in with this, through the
+    # node's agent, giving the server a Database tab with no admin add-on and
+    # no published database port. The dune role is the stock entrypoint's
+    # one role and already a superuser (see above). Replaces the CloudBeaver
+    # add-on this seed shipped until 0.4.0. Not yet run against a real
+    # provision of this seed.
+    database:
+      engine: postgres
+      user: dune
+      password: "{{.Vars.db_password}}"
+      name: dune
 
   - role: admin-rmq
     name: Admin RabbitMQ
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2064155-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2196818-0-shipping", loaded: true }
+    # Start order (the battlegroup's own): the database is up and its schema
+    # applied (db-init) before either broker, both brokers before the text
+    # router, the text router before the director, the gateway and every map.
+    # A broker does not read the database itself; the order is kept so a
+    # battlegroup always comes up the same way and a failed migration stops
+    # everything after it instead of leaving brokers up beside a broken
+    # database.
+    depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: db-init, condition: completed }
     env:
       RMQ_AUTH_BACKEND_1: cache
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
       FuncomLiveServices__RmqTlsEnabled: "false"
+    # Funcom's MessageQueue config (configs/rabbitmq-*.conf, written by
+    # config.files below) is copied into the image's own conf.d as root
+    # before the image's entrypoint drops to the rabbitmq user: the agent
+    # writes the file readable by root alone. sh as the first word keeps
+    # docker-entrypoint.sh from dropping privileges until the exec.
+    command: >-
+      sh -c 'cp /ygg/ygg.conf /etc/rabbitmq/conf.d/90-ygg.conf &&
+      cp /ygg/enabled_plugins /etc/rabbitmq/enabled_plugins &&
+      chmod 644 /etc/rabbitmq/conf.d/90-ygg.conf /etc/rabbitmq/enabled_plugins &&
+      exec docker-entrypoint.sh rabbitmq-server'
     volumes:
       - { from: data, to: /var/lib/rabbitmq }
+      - { from: ygg, to: /ygg }
     healthcheck:
       command: "rabbitmq-diagnostics -q check_running"
       interval: 10s
@@ -190,13 +296,34 @@ containers:
 
   - role: game-rmq
     name: Game RabbitMQ
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2064155-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2196818-0-shipping", loaded: true }
+    # Start order (the battlegroup's own): the database is up and its schema
+    # applied (db-init) before either broker, both brokers before the text
+    # router, the text router before the director, the gateway and every map.
+    # A broker does not read the database itself; the order is kept so a
+    # battlegroup always comes up the same way and a failed migration stops
+    # everything after it instead of leaving brokers up beside a broken
+    # database.
+    depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: db-init, condition: completed }
     env:
       RMQ_AUTH_BACKEND_1: cache
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
       FuncomLiveServices__RmqTlsEnabled: "true"
+    # Funcom's MessageQueue config (configs/rabbitmq-*.conf, written by
+    # config.files below) is copied into the image's own conf.d as root
+    # before the image's entrypoint drops to the rabbitmq user: the agent
+    # writes the file readable by root alone. sh as the first word keeps
+    # docker-entrypoint.sh from dropping privileges until the exec.
+    command: >-
+      sh -c 'cp /ygg/ygg.conf /etc/rabbitmq/conf.d/90-ygg.conf &&
+      cp /ygg/enabled_plugins /etc/rabbitmq/enabled_plugins &&
+      chmod 644 /etc/rabbitmq/conf.d/90-ygg.conf /etc/rabbitmq/enabled_plugins &&
+      exec docker-entrypoint.sh rabbitmq-server'
     volumes:
       - { from: data, to: /var/lib/rabbitmq }
+      - { from: ygg, to: /ygg }
     healthcheck:
       command: "rabbitmq-diagnostics -q check_running"
       interval: 10s
@@ -208,8 +335,11 @@ containers:
       # all: a reference deployment binds it to loopback only, and this
       # platform has no equivalent of a loopback-only allocation -- every
       # allocated port is reachable, so the safer default is not to publish
-      # an admin surface nothing here needs.
-      - { name: rmq-client, protocol: tcp, default: 31982, kind: other }
+      # an admin surface nothing here needs. The broker always listens on
+      # 5672 inside (TLS only, see configs/rabbitmq-game.conf), so the
+      # allocated port is published to that; the gateway hands players the
+      # allocated number.
+      - { name: rmq-client, protocol: tcp, default: 31982, kind: other, container_port: 5672 }
 
   # --- Database schema bootstrap -------------------------------------------
 
@@ -224,7 +354,7 @@ containers:
       genuinely idempotent, which is exactly what yggdrasil's Once
       (ADR-156) needs and asserts nothing beyond.
     once: true
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2064155-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: postgres, condition: healthy }
     # updatedb.py both initializes (delegates through database.ensure_
@@ -240,29 +370,127 @@ containers:
     # is confirmed to be the stock official image, which makes POSTGRES_USER
     # (dune) the one and only superuser it ever creates, so project and admin
     # credentials are the same role here.
+    #
+    # --postgres-installation /usr: even against a remote database the tool
+    # requires a local PostgreSQL "installation" for its client binaries,
+    # found at <dir>/bin, and when it finds none it tries to unpack Funcom's
+    # bundled one -- which exists only for Windows (KeyError: 'linux', seen
+    # live on build 2181988). The image ships psql at /usr/bin/psql, so /usr
+    # is that installation. --no-backup: the image has no pg_dump, so the
+    # tool's own pre-update dump would fail; the backup hook on the postgres
+    # container above is what backs this database up.
+    #
+    # Run through configs/db_init.py, which sets the market add-on's schema
+    # (ygg) aside while updatedb runs and restores it after: when a build
+    # carries a schema patch, updatedb replays a dump of the live database
+    # into a temporary one and fails with `schema "ygg" does not exist` on any
+    # schema that is not its own (seen on build 2201293, where it stopped the
+    # whole battlegroup). Not seen working yet: written from that log, not run
+    # against the image.
     command: >-
-      updatedb.py --unattended
+      /ygg/db_init.py --unattended
+      --postgres-installation /usr
+      --no-backup
       --host postgres:5432
-      --project-database {{.Vars.db_name}}
+      --project-database {{shellquote .Vars.db_name}}
       --project-user dune
-      --project-password {{.Vars.db_password}}
+      --project-password {{shellquote .Vars.db_password}}
       --admin-user dune
-      --admin-password {{.Vars.db_password}}
-      --admin-database {{.Vars.db_name}}
+      --admin-password {{shellquote .Vars.db_password}}
+      --admin-database {{shellquote .Vars.db_name}}
+    env:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: dune
+      PGPASSWORD: "{{.Vars.db_password}}"
+      PGDATABASE: "{{.Vars.db_name}}"
+    volumes:
+      - { from: ygg, to: /ygg }
+
+  - role: partitions
+    name: World partitions
+    description: >-
+      Fills the world_partition table from the worldPartitions list in
+      Funcom's own scripts/setup/templates/world-template.yaml, which Funcom's
+      database operator does in its Kubernetes setup. A map server with no
+      partition row loops on "no partition definition". Reads the template
+      from the install on every start, so a Funcom update that adds a
+      partition needs no seed change; only inserts what is missing. Also
+      warns in its log when Funcom's director.ini has changed from the copy
+      this seed ships.
+    once: true
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2196818-0-shipping", loaded: true }
+    mount_install: true
+    depends_on:
+      - { role: db-init, condition: completed }
+    # The image's entrypoint is python; this is its argument.
+    command: /ygg/sync_partitions.py
+    env:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: dune
+      PGPASSWORD: "{{.Vars.db_password}}"
+      PGDATABASE: "{{.Vars.db_name}}"
+      DUNE_WORLD_TEMPLATE: /game/scripts/setup/templates/world-template.yaml
+      DUNE_SEED_DIRECTOR_INI: /ygg/director.ini
+    volumes:
+      - { from: ygg, to: /ygg }
+
+  - role: sietch
+    name: Sietch registration
+    description: >-
+      Registers this server's Sietch with the battlegroup: its Survival_1
+      dimension (the cluster member's number), its partition (1 for the host,
+      1000 + the number for any other member) and its name, and the same
+      dimension of the Polar Sink (partition 38 for the host, 2000 + the
+      number for any other member). On a member that
+      is not the host it waits for the host's database, over the cluster's
+      network.
+    once: true
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-db-utils:2196818-0-shipping", loaded: true }
+    depends_on:
+      # Both are cluster services: on a member that is not the host these
+      # edges are dropped and the script waits for the database itself.
+      - { role: postgres, condition: healthy }
+      - { role: partitions, condition: completed }
+    command: /ygg/register_sietch.py
+    env:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: dune
+      PGPASSWORD: "{{.Vars.db_password}}"
+      PGDATABASE: "{{.Vars.db_name}}"
+      DUNE_SIETCH_ORDINAL: "{{.ClusterOrdinal}}"
+      DUNE_SIETCH_LABEL: '{{index .Settings "sietch_name"}}'
+    volumes:
+      - { from: ygg, to: /ygg }
 
   # --- Battlegroup services: gateway, director, chat, RMQ auth ------------
 
   - role: gateway
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-gateway:2064155-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-gateway:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: postgres, condition: healthy }
       - { role: game-rmq, condition: healthy }
       - { role: db-init, condition: completed }
+      # Logins to either broker are checked by the text router (see
+      # configs/rabbitmq-*.conf).
+      - { role: text-router, condition: started }
     # A reference deployment starts this with a hardcoded `sleep 30` before
     # execing the real process, presumably because plain Docker Compose
     # depends_on there does not wait for health. This platform's own
     # condition: healthy above should make that unnecessary -- flagged as
     # something to confirm live, not assumed away.
+    #
+    # The image's own command, plus what Funcom's operator appends for a
+    # message queue in Public mode: where players' clients reach the game
+    # broker. Without it the gateway has no broker address to hand out.
+    command: >-
+      python -m service -c /Tools/Battlegroups/GatewayService/service/configs/service.conf
+      {{if .NodeAddress}}--RMQGameHostname {{.NodeAddress}} --RMQGamePort {{index .Ports "rmq-client"}}{{end}}
+    volumes:
+      # configs/gateway.ini, written by config.files below.
+      - { from: conf, to: /etc/app/conf.d }
     env:
       DuneDatabaseInterfacePSQL_DatabaseHost: postgres
       DuneDatabaseInterfacePSQL_DatabasePort: "5432"
@@ -273,7 +501,8 @@ containers:
       FuncomLiveServices__RmqTlsEnabled: "true"
       FuncomLiveServices__BattlegroupAuthorizationPreset: BattlegroupInternal
       FuncomLiveServices__DefaultFlsEnvironment: retail
-      OPT_SERVERNAME: "{{.Vars.world_unique_name}}"
+      OPT_SERVERNAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
       OPT_DISPLAY_NAME: "{{.Vars.world_name}}"
       gateway_farm_api_key: "{{.Vars.fls_token}}"
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
@@ -281,12 +510,14 @@ containers:
       HOST_DATACENTER_IP_ADDRESS: "{{.NodeAddress}}"
 
   - role: director
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-bg-director:2064155-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-bg-director:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: postgres, condition: healthy }
       - { role: admin-rmq, condition: healthy }
       - { role: game-rmq, condition: healthy }
       - { role: db-init, condition: completed }
+      - { role: partitions, condition: completed }
+      - { role: text-router, condition: started }
     # A reference deployment's own comment records that Director currently
     # terminates on a malformed login envelope rather than rejecting it --
     # an upstream Funcom bug, not this seed's doing. This platform's own
@@ -295,24 +526,56 @@ containers:
     command: >-
       --RMQGameHostname game-rmq --RMQGamePort 5672
       --RMQAdminHostname admin-rmq --RMQAdminPort 5672
+    volumes:
+      # Funcom's own director.ini (configs/director.ini, written by
+      # config.files below), where Funcom's operator mounts it. It sets the
+      # BattlegroupInternal authorization preset every Funcom service runs
+      # with, the instancing modes and the per-map server limits. The image
+      # keeps ./Director as its entrypoint, so the file cannot be extracted
+      # from the template at start; the partitions step warns when Funcom's
+      # copy changes.
+      - { from: conf, to: /etc/app/conf.d }
     env:
       Database__address: postgres
       Database__port: "5432"
       Database__user: dune
       Database__password: "{{.Vars.db_password}}"
+      # The database's name. director_config.ini's [Database] declares no
+      # key for it: the name normally comes from Funcom's Kubernetes operator
+      # (IGWO), and without one the director falls back to a version-derived
+      # name (dune_sb_1_5_20_0 on build 2181988) that db-init never creates.
+      # The key the fallback reads is not visible from outside the assemblies,
+      # so the three spellings it could be are all set; the others are
+      # ignored. Unverified until the director is seen connecting.
+      Database__database: "{{.Vars.db_name}}"
+      Database__dbname: "{{.Vars.db_name}}"
+      Database__name: "{{.Vars.db_name}}"
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
-      BATTLEGROUP_DISPLAY_NAME: "{{.Vars.world_unique_name}}"
-      OPT_SERVERNAME: "{{.Vars.world_unique_name}}"
+      BATTLEGROUP_DISPLAY_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      OPT_SERVERNAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
       OPT_DISPLAY_NAME: "{{.Vars.world_name}}"
       FuncomLiveServices__ServiceAuthToken: "{{.Vars.fls_token}}"
       FuncomLiveServices__RmqTlsEnabled: "true"
+      FuncomLiveServices__BattlegroupAuthorizationPreset: BattlegroupInternal
       FuncomLiveServices__DefaultFlsEnvironment: retail
       BATTLEGROUP_REGION_NAME: "{{.Vars.region}}"
       HOST_DATACENTER_ID: "{{.Vars.datacenter_id}}"
       HOST_DATACENTER_IP_ADDRESS: "{{.NodeAddress}}"
+      # On-demand maps (the igwo_probe variable): point the director at the
+      # igwo-probe add-on as if it were Funcom's Kubernetes operator. Empty,
+      # as by default, the director finds no operator and no on-demand map
+      # ever starts.
+      KUBERNETES_SERVICE_HOST: '{{if eq .Vars.igwo_probe "true"}}igwo-probe{{end}}'
+      KUBERNETES_SERVICE_PORT: '{{if eq .Vars.igwo_probe "true"}}443{{end}}'
+      KUBERNETES_SERVICE_PATH: '{{if eq .Vars.igwo_probe "true"}}/etc/app/conf.d/igwo{{end}}'
+      # With an operator to ask, the director takes its database login from
+      # the BattleGroup resource unless this one variable (one underscore,
+      # unlike the Database__ keys above) is set; set, it keeps reading them.
+      Database_address: postgres
 
   - role: text-router
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-text-router:2064155-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server-text-router:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: postgres, condition: healthy }
       - { role: admin-rmq, condition: healthy }
@@ -327,14 +590,29 @@ containers:
       DuneDatabaseInterfacePSQL_DatabaseUser: dune
       DuneDatabaseInterfacePSQL_DatabasePassword: "{{.Vars.db_password}}"
       DuneDatabaseInterfacePSQL_DatabaseName: "{{.Vars.db_name}}"
+      # Without these the router crashed at start, in
+      # DatabaseConnectionInfo.GetPortFromAddress: the address normally comes
+      # from Funcom's operator, and the fallback is this section. With only
+      # Database__database it fell back to the version-named database
+      # (dune_sb_1_5_20_0), so the name is given in the same three spellings
+      # the director's is; the director connects to it with these.
+      Database__address: postgres
+      Database__port: "5432"
+      Database__user: dune
+      Database__password: "{{.Vars.db_password}}"
+      Database__database: "{{.Vars.db_name}}"
+      Database__dbname: "{{.Vars.db_name}}"
+      Database__name: "{{.Vars.db_name}}"
       RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
-      BATTLEGROUP_DISPLAY_NAME: "{{.Vars.world_unique_name}}"
-      OPT_SERVERNAME: "{{.Vars.world_unique_name}}"
+      BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_DISPLAY_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      OPT_SERVERNAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
       OPT_DISPLAY_NAME: "{{.Vars.world_name}}"
       BATTLEGROUP_REGION_NAME: "{{.Vars.region}}"
       BATTLEGROUP_LANGUAGE: en-US
       FuncomLiveServices__ServiceAuthToken: "{{.Vars.fls_token}}"
       FuncomLiveServices__RmqTlsEnabled: "true"
+      FuncomLiveServices__BattlegroupAuthorizationPreset: BattlegroupInternal
       FuncomLiveServices__DefaultFlsEnvironment: retail
       HOST_DATACENTER_ID: "{{.Vars.datacenter_id}}"
       HOST_DATACENTER_IP_ADDRESS: "{{.NodeAddress}}"
@@ -343,45 +621,79 @@ containers:
 
   - role: game
     primary: true
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2064155-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
     depends_on:
       - { role: postgres, condition: healthy }
       - { role: admin-rmq, condition: healthy }
       - { role: game-rmq, condition: healthy }
       - { role: db-init, condition: completed }
+      - { role: partitions, condition: completed }
       - { role: director, condition: started }
       - { role: gateway, condition: started }
       - { role: text-router, condition: started }
+      - { role: sietch, condition: completed }
+    # On a cluster member that is not the host every dependency above but the
+    # last is a cluster service, dropped from its pod (ADR-228): it waits for
+    # its Sietch's registration, which waits for the host's database.
     # db-init is technically transitive here already -- gateway/director/
     # text-router each wait on it themselves, and game only waits for their
     # own start, which cannot happen until their own wait resolves. Declared
     # directly anyway: game is the service actually writing player data, and
     # a reader should not have to trace three hops of transitivity to see
     # that it needs a migrated schema before it starts.
+    # The map path comes first. Unreal takes the first argument without a
+    # leading dash as the map URL, and the RabbitMQ flags below are written
+    # "--Name value", leaving the bare value (game-rmq) ahead of anything
+    # later: build 2181988 tried to enter "game-rmq" as its map and crashed.
+    # Survival_1's path is the one the server named itself as its default in
+    # that same boot log.
+    # The launcher is the image's own /home/dune/run.sh (its default command
+    # since build 2181988, which dropped ./run_server.sh). It sets up the
+    # UserSettings directory, drops to the dune user (Unreal refuses to run
+    # as root) and binds IGW to $POD_IP, which Funcom's Kubernetes packaging
+    # sets and nothing here does -- so sh -c sets it to this container's own
+    # address on the pod network first. Every flag below reaches run.sh as
+    # its own argument, unchanged ("$@"), the same three containers alike.
     # Every flag here is confirmed from a real community Docker Compose
     # project's own service definition for its "Survival_1" partition --
     # not yet seen in this seed's own boot output, since it has never
     # booted. PartitionIndex=1 is what makes this the primary survival
     # instance rather than the Overmap or a named social hub -- see the
     # optional map-slot containers below for those.
+    # The broker arguments are --Name=value: the map server's Unreal command
+    # line parser reads only that form. With "--RMQGameHostname game-rmq" its
+    # battlegroup-director subsystem logged "RMQ config hostname is empty",
+    # never reported its state, and the battlegroup listed no sietch. The
+    # director and text router (.NET) take either form.
     command: >-
-      ./run_server.sh
-      -FarmRegion={{.Vars.region}}
-      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{.Vars.fls_token}}
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      /Game/Dune/Maps/Arrakis/SOC_1/Survival_1
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
       -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
-      -ini:engine:[OnlineSubsystem]:ServerName={{.Vars.world_unique_name}}
-      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{.Vars.server_login_password}}
-      -ini:engine:[OnlineSubsystem]:DatacenterId={{.Vars.datacenter_id}}
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
       -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
       -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
-      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{.Vars.db_password}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
       -RMQGameTlsEnabled=true
       {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
-      --RMQGameHostname game-rmq --RMQGamePort 5672
-      --RMQAdminHostname admin-rmq --RMQAdminPort 5672
-      -PartitionIndex=1
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{.Ports.game}} -IGWPort={{index .Ports "game-igw"}}
+      -MultiHome=$POD_IP
+      -PartitionIndex={{if .ClusterOrdinal}}{{printf "10%02d" .ClusterOrdinal}}{{else}}1{{end}}
     env:
       WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
     ports:
       - { name: game, protocol: udp, default: 7777, kind: game }
       # A second UDP channel published alongside the main game port on every
@@ -391,17 +703,69 @@ containers:
       # whose exact job is still unclear.
       - { name: game-igw, protocol: udp, default: 7888, kind: other }
 
-  # --- Optional additional map partitions ---------------------------------
+  # --- This Sietch's Polar Sink ---------------------------------------------
   #
-  # A real self-hosted battlegroup can run a farm of up to 30 map partitions
-  # (the overmap, individual Sietch/social-hub zones, and repeated Survival
-  # dimensions), started and stopped dynamically by the director service
-  # above. This platform's pod model is a fixed container set per seed, not
-  # a runtime-elastic one -- so real autoscaling is out of scope, and these
-  # two are declared as ordinary optional addon containers instead: a small,
-  # fixed ceiling an operator can turn on, each its own independently
-  # allocated port pair, matching PartitionIndex 2 and 3 in a real
-  # deployment.
+  # The Polar Sink (PolarCap_1, build 27097813) is an instanced survival map
+  # like the Hagga Basin: Funcom's director.ini gives it the same
+  # ClassicalInstancing mode Survival_1 has, where each dimension is a server
+  # of its own. So, like the Hagga Basin, every Sietch runs its own: it is not
+  # a cluster service, and runs in each Sietch's pod beside its map server.
+  # The host's is the template's partition 38 (dimension 0); member N's is
+  # dimension N, partition 2000 + N, which the sietch step registers.
+  # It reads the Sietch's settings files from the Sietch's own writable path,
+  # mounted read-only (mount_writable, yggdrasil 0.111).
+
+  - role: polar-sink
+    name: Polar Sink
+    description: This Sietch's Polar Sink, the frozen survival map reached from the Hagga Basin.
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    depends_on:
+      - { role: game, condition: started }
+      - { role: sietch, condition: completed }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
+    command: >-
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      /Game/Dune/Maps/Arrakis/PolarCap_1/PolarCap_1.PolarCap_1
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
+      -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
+      -RMQGameTlsEnabled=true
+      {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "polar-port"}} -IGWPort={{index .Ports "polar-igw"}}
+      -MultiHome=$POD_IP
+      -PartitionIndex={{if .ClusterOrdinal}}{{printf "20%02d" .ClusterOrdinal}}{{else}}38{{end}}
+    env:
+      WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
+    ports:
+      - { name: polar-port, protocol: udp, default: 7782, kind: other }
+      - { name: polar-igw, protocol: udp, default: 7893, kind: other }
+
+  # --- The battlegroup's shared maps ---------------------------------------
+  #
+  # Funcom's template lists 38 map partitions. The Overmap runs permanently;
+  # Arrakeen, Harko Village and the Deep Desert are what every Sietch's
+  # players travel to, so they run permanently here too, on the host, each
+  # with its own port pair and its template partition (2, 3, 4 and 8). The
+  # Polar Sink (38) runs per Sietch, above. The other 32 are started on
+  # demand by the director in Funcom's own setup; see cluster.on_demand.
 
   - role: overmap
     name: Overmap
@@ -409,29 +773,54 @@ containers:
       The Dune: Awakening meta-map above individual Sietch/social-hub zones.
       Whether a battlegroup actually needs this running for ordinary play,
       or only for cross-zone travel, is not yet confirmed.
-    optional: true
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2064155-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    # Start order: a map starts last, once the database is migrated, both
+    # brokers are healthy, the partitions are filled, and the text router,
+    # gateway and director are up. These maps run in the services server's
+    # pod, where the game is not, so the edge to it below is dropped there
+    # and these are what keep the order (ADR-228).
     depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: admin-rmq, condition: healthy }
+      - { role: game-rmq, condition: healthy }
+      - { role: db-init, condition: completed }
+      - { role: partitions, condition: completed }
+      - { role: text-router, condition: started }
+      - { role: gateway, condition: started }
+      - { role: director, condition: started }
       - { role: game, condition: started }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
     command: >-
-      ./run_server.sh
-      -FarmRegion={{.Vars.region}}
-      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{.Vars.fls_token}}
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      /Game/Dune/Systems/Overmap/Overmap.Overmap
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
       -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
-      -ini:engine:[OnlineSubsystem]:ServerName={{.Vars.world_unique_name}}
-      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{.Vars.server_login_password}}
-      -ini:engine:[OnlineSubsystem]:DatacenterId={{.Vars.datacenter_id}}
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
       -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
       -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
-      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{.Vars.db_password}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
       -RMQGameTlsEnabled=true
       {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
-      --RMQGameHostname game-rmq --RMQGamePort 5672
-      --RMQAdminHostname admin-rmq --RMQAdminPort 5672
-      /Game/Dune/Systems/Overmap/Overmap.Overmap
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "overmap-port"}} -IGWPort={{index .Ports "overmap-igw"}}
+      -MultiHome=$POD_IP
       -PartitionIndex=2
     env:
       WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
     ports:
       - { name: overmap-port, protocol: udp, default: 7778, kind: other }
       - { name: overmap-igw, protocol: udp, default: 7889, kind: other }
@@ -439,61 +828,295 @@ containers:
   - role: arrakeen
     name: Arrakeen
     description: The Arrakeen social hub -- a fixed, named map zone rather than a repeated Survival dimension.
-    optional: true
-    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2064155-0-shipping", loaded: true }
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    # Start order: a map starts last, once the database is migrated, both
+    # brokers are healthy, the partitions are filled, and the text router,
+    # gateway and director are up. These maps run in the services server's
+    # pod, where the game is not, so the edge to it below is dropped there
+    # and these are what keep the order (ADR-228).
     depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: admin-rmq, condition: healthy }
+      - { role: game-rmq, condition: healthy }
+      - { role: db-init, condition: completed }
+      - { role: partitions, condition: completed }
+      - { role: text-router, condition: started }
+      - { role: gateway, condition: started }
+      - { role: director, condition: started }
       - { role: game, condition: started }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
     command: >-
-      ./run_server.sh
-      -FarmRegion={{.Vars.region}}
-      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{.Vars.fls_token}}
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      /Game/Dune/Maps/SocialHubs/Arrakeen/SH_Arrakeen.SH_Arrakeen
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
       -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
-      -ini:engine:[OnlineSubsystem]:ServerName={{.Vars.world_unique_name}}
-      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{.Vars.server_login_password}}
-      -ini:engine:[OnlineSubsystem]:DatacenterId={{.Vars.datacenter_id}}
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
       -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
       -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
-      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{.Vars.db_password}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
       -RMQGameTlsEnabled=true
       {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
-      --RMQGameHostname game-rmq --RMQGamePort 5672
-      --RMQAdminHostname admin-rmq --RMQAdminPort 5672
-      /Game/Dune/Maps/SocialHubs/Arrakeen/SH_Arrakeen.SH_Arrakeen
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "arrakeen-port"}} -IGWPort={{index .Ports "arrakeen-igw"}}
+      -MultiHome=$POD_IP
       -PartitionIndex=3
     env:
       WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
     ports:
       - { name: arrakeen-port, protocol: udp, default: 7779, kind: other }
       - { name: arrakeen-igw, protocol: udp, default: 7890, kind: other }
 
-  # --- Operator UI addons --------------------------------------------------
-
-  - role: dbadmin
-    name: Database Admin
-    description: >-
-      CloudBeaver, a web SQL client. This catalog's standard database
-      interface across every seed that bundles one, not Dune-specific --
-      chosen precisely because it is not tied to one database engine.
-    optional: true
-    image: { ref: "dbeaver/cloudbeaver:latest" }
+  - role: harko-village
+    name: Harko Village
+    description: The Harko Village social hub, the Harkonnen counterpart to the Atreides hub.
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    # Start order: a map starts last, once the database is migrated, both
+    # brokers are healthy, the partitions are filled, and the text router,
+    # gateway and director are up. These maps run in the services server's
+    # pod, where the game is not, so the edge to it below is dropped there
+    # and these are what keep the order (ADR-228).
     depends_on:
       - { role: postgres, condition: healthy }
+      - { role: admin-rmq, condition: healthy }
+      - { role: game-rmq, condition: healthy }
+      - { role: db-init, condition: completed }
+      - { role: partitions, condition: completed }
+      - { role: text-router, condition: started }
+      - { role: gateway, condition: started }
+      - { role: director, condition: started }
+      - { role: game, condition: started }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
+    command: >-
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      /Game/Dune/Maps/SocialHubs/HarkoVillage/SH_HarkoVillage.SH_HarkoVillage
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
+      -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
+      -RMQGameTlsEnabled=true
+      {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "harko-port"}} -IGWPort={{index .Ports "harko-igw"}}
+      -MultiHome=$POD_IP
+      -PartitionIndex=4
     env:
-      # Skips CloudBeaver's own first-run setup wizard by provisioning its
-      # admin account directly -- the same shape FiveM's Adminer addon uses
-      # its own env var for, though CloudBeaver's own login form still needs
-      # to be filled in per session; no ui.login block yet below since its
-      # exact field names have not been read off a real running instance.
-      CB_ADMIN_NAME: dune
-      CB_ADMIN_PASSWORD: "{{.Vars.db_password}}"
-      CB_SERVER_NAME: "Dune Awakening"
-    volumes:
-      - { from: workspace, to: /opt/cloudbeaver/workspace }
+      WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
     ports:
-      - { name: dbadmin-web, protocol: tcp, default: 8978, kind: web }
-    ui:
-      tab: Database
-      port: dbadmin-web
+      - { name: harko-port, protocol: udp, default: 7780, kind: other }
+      - { name: harko-igw, protocol: udp, default: 7891, kind: other }
+
+  - role: deep-desert
+    name: Deep Desert
+    description: The Deep Desert, the shared PvP map beyond the Hagga Basin.
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    # Start order: a map starts last, once the database is migrated, both
+    # brokers are healthy, the partitions are filled, and the text router,
+    # gateway and director are up. These maps run in the services server's
+    # pod, where the game is not, so the edge to it below is dropped there
+    # and these are what keep the order (ADR-228).
+    depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: admin-rmq, condition: healthy }
+      - { role: game-rmq, condition: healthy }
+      - { role: db-init, condition: completed }
+      - { role: partitions, condition: completed }
+      - { role: text-router, condition: started }
+      - { role: gateway, condition: started }
+      - { role: director, condition: started }
+      - { role: game, condition: started }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
+    command: >-
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      /Game/Dune/Maps/Arrakis/DeepDesert_1/DeepDesert_1.DeepDesert_1
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
+      -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
+      -RMQGameTlsEnabled=true
+      {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "deep-desert-port"}} -IGWPort={{index .Ports "deep-desert-igw"}}
+      -MultiHome=$POD_IP
+      -PartitionIndex=8
+    env:
+      WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
+    ports:
+      - { name: deep-desert-port, protocol: udp, default: 7781, kind: other }
+      - { name: deep-desert-igw, protocol: udp, default: 7892, kind: other }
+
+
+  # --- Maps started on demand -------------------------------------------------
+  #
+  # A template (yggdrasil ADR-247): it runs nowhere on its own. The services
+  # server runs one copy per row of the wanted-maps tool, named map-<slot>, on
+  # that slot's on-demand ports, with the row's map and partition.
+
+  - role: map
+    name: Map started on demand
+    description: >-
+      One of the battlegroup's on-demand maps (a dungeon, a story or faction
+      instance, a testing station), started when the director asks for it.
+    image: { ref: "registry.funcom.com/funcom/self-hosting/seabass-server:2196818-0-shipping", loaded: true }
+    # The game's settings files, which the line below copies into the game's
+    # own directory as the primary's does (yggdrasil ADR-242).
+    mount_writable: [usersettings]
+    command: >-
+      sh -c 'mkdir -p /home/dune/server/DuneSandbox/Saved/UserSettings; cp -f /ygg-usersettings/*.ini /home/dune/server/DuneSandbox/Saved/UserSettings/ 2>/dev/null; POD_IP="$(hostname -i 2>/dev/null | cut -d" " -f1)"; export POD_IP; exec /home/dune/run.sh "$@"' run.sh
+      {{shellquote .Instance.map}}
+      -FarmRegion={{shellquote .Vars.region}}
+      -ini:engine:[FuncomLiveServices]:ServiceAuthToken={{shellquote .Vars.fls_token}}
+      -ini:engine:[FuncomLiveServices]:DefaultFlsEnvironment=retail
+      -ini:engine:[OnlineSubsystem]:ServerName={{shellquote (or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6))))}}
+      -ini:engine:[ConsoleVariables]:Bgd.ServerLoginPassword={{shellquote .Vars.server_login_password}}
+      -ini:engine:[OnlineSubsystem]:DatacenterId={{shellquote .Vars.datacenter_id}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseHost=postgres:5432
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseUser=dune
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabaseName={{shellquote .Vars.db_name}}
+      -ini:game:[DuneDatabaseInterfacePSQL]:DatabasePassword={{shellquote .Vars.db_password}}
+      -RMQGameTlsEnabled=true
+      {{if .NodeAddress}}-ExternalAddress={{.NodeAddress}}{{end}}
+      --RMQGameHostname=game-rmq --RMQGamePort=5672
+      --RMQAdminHostname=admin-rmq --RMQAdminPort=5672
+      -Port={{index .Ports "map-port"}} -IGWPort={{index .Ports "map-igw"}}
+      -MultiHome=$POD_IP
+      -PartitionIndex={{.Instance.partition}}
+    env:
+      WORLD_NAME: "{{.Vars.world_name}}"
+      # Funcom's template gives every service this secret (rmq-game-secret);
+      # the map servers need it to log in to the brokers.
+      RMQ_HTTP_TOKEN_AUTH_SECRET: "{{.Vars.rmq_secret}}"
+      # What Funcom's server operator sets on every map server.
+      BATTLEGROUP_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      FARM_NAME: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+      BATTLEGROUP_TITLE: "{{.Vars.world_name}}"
+
+  # --- On-demand maps ---------------------------------------------------------
+
+  # Required for on-demand maps: do not remove it as a leftover experiment. It
+  # began as one (0.10.1, hence the names, kept because stored choices and
+  # data folders are keyed by them), and since 0.17.0 the maps it lists in
+  # wanted.txt are the ones Yggdrasil starts.
+  #
+  # The director trusts exactly the certificate copied to its conf/igwo/ca.crt,
+  # so this one is never replaced on its own: a new one the director has not
+  # been given would stop the maps at once. Before 0.24.2 it was made for 30
+  # days, and one made then keeps its old expiry until its files are deleted.
+  # The console shows the expiry at every start. Not verified: whether the
+  # director refuses an expired certificate, though .NET's usual Kubernetes
+  # client does.
+  - role: igwo-probe
+    name: On-demand maps (IGWO)
+    description: >-
+      Starts dungeons, testing stations and story maps when a player travels
+      to one, by answering the director as Funcom's Kubernetes operator (IGWO)
+      would. Without it those players wait in the queue. Copy its
+      volumes/igwo-probe/data/tls.crt to volumes/director/conf/igwo/ca.crt,
+      with token and namespace files beside it, before pointing the director
+      at it. To renew the certificate: stop the server, delete tls.crt and
+      tls.key, start it, copy the new tls.crt over ca.crt, then restart.
+    optional: true
+    image: { base: linux }
+    command: >-
+      sh -c 'set -e;
+      command -v python3 >/dev/null || { apt-get update -qq && apt-get install -y -qq python3 >/dev/null; };
+      [ -f /data/tls.crt ] || openssl req -x509 -newkey rsa:2048 -nodes -keyout /data/tls.key -out /data/tls.crt -days 3650 -subj /CN=igwo-probe -addext subjectAltName=DNS:igwo-probe;
+      echo "igwo-probe certificate $(openssl x509 -in /data/tls.crt -noout -enddate)";
+      openssl x509 -in /data/tls.crt -noout -checkend 1209600 >/dev/null || echo "igwo-probe WARNING: the certificate has expired or expires within 14 days; renew it and copy it to the director";
+      exec python3 /ygg/igwo_probe.py'
+    volumes:
+      - { from: data, to: /data }
+      - { from: ygg, to: /ygg }
+    env:
+      # The director names each map's scale resource after the battlegroup.
+      BATTLEGROUP: '{{or .Vars.battlegroup_id (printf "sh-%s-%s" (lower (jwtclaim .Vars.fls_token "HostId")) (tr "0123456789abcdef" "abcdefghijklmnop" (slice (or .ClusterID .ServerID) 0 6)))}}'
+
+  # --- Game add-ons -----------------------------------------------------------
+
+  # The CHOAM Exchange's NPC stock, modelled on the Market Bot of RedBlink's
+  # self-hosting console (MIT licence): sell orders written straight into the
+  # game's exchange tables as the game's own broker class (Revy), which the
+  # game has no command for. configs/market.sh does the work, in the database
+  # image because it is the one with psql; configs/market-plan.csv is that
+  # console's price list (about 3,700 items and grades, 7,570 stacks), built by
+  # scripts/dune-market-plan.mjs in this repository. Its own tables (settings,
+  # price list, state) are in the schema ygg, which the game never touches. The
+  # Market tool drives it. Seen live (0.21.0): the game lists what it writes
+  # while the maps run, and a player bought a listing from it; the game kept
+  # the sale as a fulfilled order (completion type 4) under the broker. Seen
+  # live since (0.21.2): buyback paying a player for a cheap listing, and the
+  # Market tool's Stock and Clear. Since 0.22.0 the container only waits: the
+  # seed's market trigger (scripts/market.star) runs market.sh on schedule.
+  - role: market
+    name: Market
+    description: >-
+      Keeps the in-game Exchange stocked with the CHOAM broker's sell orders
+      from a price list of about 3,700 items, every 15 minutes, re-listing only
+      what players bought, and can buy back players' listings priced well under
+      it (off until a buyback percentage is set). Writes the game's exchange
+      tables directly; driven from the Market tool on the Tools tab, and kept on
+      schedule by the seed's market trigger once its access is allowed on the
+      seed's Access page.
+    optional: true
+    image: { ref: "registry.funcom.com/funcom/self-hosting/igw-postgres:17.4-alpine-fc-13", loaded: true }
+    command: "sh /ygg/market.sh idle"
+    volumes:
+      - { from: ygg, to: /ygg }
+    env:
+      PGHOST: postgres
+      PGUSER: dune
+      PGDATABASE: dune
+      PGPASSWORD: "{{.Vars.db_password}}"
+    depends_on:
+      - { role: postgres, condition: healthy }
+      - { role: db-init, condition: completed }
+
+  # --- Operator UI addons --------------------------------------------------
 
   - role: director-panel
     name: Director
@@ -505,55 +1128,90 @@ containers:
       talks to it and to the database/brokers directly.
     optional: true
     image: { base: linux }
-    workdir: /game/dune-admin
-    # -setup normally runs interactively on first install; this addon has
-    # no way to run that wizard, so its config has to be supplied entirely
-    # through environment variables (the "docker" provider mode's own
-    # supported path) rather than the generated config.yaml a real install
-    # would produce. Confirmed field names from the tool's own published
-    # documentation, not yet from a real boot.
-    command: "./dune-admin"
+    # The panel's binary is in the install, which only the primary used to
+    # mount; this is the exit 127 every earlier version of this seed hit.
+    mount_install: true
+    # Run from wherever the archive put the binary: a dune-admin directory,
+    # or /game/dune-admin itself (every release so far unpacks it at the top).
+    workdir: /game
+    command: >-
+      sh -c 'if [ -d /game/dune-admin ]; then cd /game/dune-admin; fi; exec ./dune-admin'
+
+    # dune-admin keeps its servers and settings in its own SQLite store and
+    # reads env vars only when it has a config to connect with; on an empty
+    # store with no config.yaml it waits for its web setup wizard instead
+    # (seen live on 0.6.3: "no config.yaml -- fresh install"). So its config
+    # is a file (configs/dune-admin.yaml, written by config.files below) in a
+    # volume that also holds that store, so neither is lost on a rebuild. No
+    # DB_* or CONTROL env: dune-admin lets an env var override config.yaml,
+    # and CONTROL=docker would select a provider this container cannot run.
+    volumes:
+      - { from: data, to: /data }
     env:
-      CONTROL: docker
-      DB_HOST: postgres
-      DB_PORT: "5432"
-      DB_USER: dune
-      DB_PASS: "{{.Vars.db_password}}"
-      DB_NAME: "{{.Vars.db_name}}"
-      DB_SCHEMA: dune
-      BROKER_GAME_ADDR: "game-rmq:5672"
-      BROKER_ADMIN_ADDR: "admin-rmq:5672"
-      LISTEN_ADDR: ":8080"
+      DUNE_ADMIN_CONFIG_DIR: /data
     depends_on:
       - { role: postgres, condition: healthy }
       - { role: game, condition: started }
     ports:
-      - { name: director-web, protocol: tcp, default: 8080, kind: web }
+      # dune-admin always listens on 8080 and has no setting to move it, so
+      # the allocated port is published to 8080 inside the container rather
+      # than to itself (yggdrasil ADR-150); without this the Director tab
+      # reached an empty port and showed a 502.
+      - { name: director-web, protocol: tcp, default: 8080, kind: web, container_port: 8080 }
     ui:
       tab: Director
       port: director-web
 
 variables:
+  - name: igwo_probe
+    group: On-demand maps
+    label: Start maps on demand
+    description: >-
+      Points the director at the On-demand maps (IGWO) add-on, which must be
+      running with its certificate already copied to the director's conf/igwo
+      folder. Off, dungeons, testing stations and story maps never start, and
+      players travelling to one wait in the queue.
+    type: bool
+    true_value: "true"
+    false_value: "false"
+    default: "false"
+    editable: true
+
   - name: world_name
     label: World name
     description: The save/world identifier, shown to players.
     default: World
     editable: true
 
-  - name: world_unique_name
-    label: Unique server name
+  - name: battlegroup_id
+    label: Battlegroup ID (override)
     description: >-
-      Registered with Funcom Live Services and must be unique across every
-      self-hosted Dune Awakening server, not just this fleet's own. Exact
-      naming rules not yet confirmed.
-    required: true
+      Leave blank. Funcom Live Services lets a self-host token manage only the
+      battlegroup named sh-<HostId>-<six lowercase letters>, where the HostId
+      is read from the token itself; this server derives it, as Funcom's own
+      setup script does, with the letters taken from its cluster's id (or the
+      server's own, outside a cluster). A digit
+      in the suffix is refused. Set this only to keep the
+      identity of a battlegroup registered elsewhere (an AMP or Funcom-script
+      install), in that exact form.
+    default: ""
     editable: true
 
   - name: region
     label: Region
-    description: Passed as -FarmRegion. Exact accepted values not yet confirmed.
-    default: "us-east"
+    description: >-
+      The region Funcom Live Services lists this battlegroup under, passed as
+      -FarmRegion and BATTLEGROUP_REGION_NAME. One of the five regions Funcom's
+      own setup script offers.
+    type: select
+    default: North America
     editable: true
+    options:
+      - { value: North America, label: North America }
+      - { value: South America, label: South America }
+      - { value: Europe, label: Europe }
+      - { value: Asia, label: Asia }
+      - { value: Oceania, label: Oceania }
 
   - name: datacenter_id
     label: Datacenter ID
@@ -583,6 +1241,7 @@ variables:
 
   - name: server_login_password
     label: Server password
+    per_server: true
     description: Leave blank for a public server. Sent to players joining as the world's own connect password.
     type: password
     default: ""
@@ -609,10 +1268,783 @@ variables:
     default: ""
     editable: true
 
-# No settings: block yet. Every configurable value confirmed so far reaches
-# a command line or an env var shared by more than one container, which is
-# what a variable is for -- nothing found yet is genuinely single-file,
-# single-key game configuration in the way settings: exists to express.
+# The game's own configuration, written into the three files Funcom's setup
+# copies into Saved/UserSettings (scripts/setup/config in the depot, and
+# battlegroup.sh apply-default-usersettings). The map server's run.sh links
+# Saved/UserSettings in as Unreal's Linux config directory, so that is where
+# the game reads them; they are kept in usersettings/ (see writable_paths)
+# and copied there at every start. Every key, range and default here is from
+# Funcom's own copies of them.
+# Funcom: "Settings in these config files will be applied to every server in
+# the battlegroup." Here that is the primary map server, the one mounting
+# Saved; the shared maps (Overmap, Arrakeen, Harko Village, Deep Desert) run
+# on their own defaults.
+groups:
+  - { name: "Harvesting and crafting" }
+  - { name: "Combat" }
+  - { name: "Experience and Landsraad" }
+  - { name: "Survival" }
+  - { name: "Sandstorms and sandworms" }
+  - { name: "Building" }
+  - { name: "PvP" }
+  - { name: "Sandworm threat", description: "How quickly each action draws a sandworm. Higher values make it breach and attack sooner.", collapsed: true }
+
+settings:
+  - name: sietch_name
+    group: Sietch
+    label: Sietch name
+    per_server: true
+    description: >-
+      The name players see for this Sietch in the server list. Blank keeps the
+      game's own. No ' | or " characters, which Funcom's setup refuses.
+    default: ""
+    optional: true
+    forbidden_chars: "'|\""
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/Bgd.ServerDisplayName", if: { name: sietch_name, not_equals: "" } }
+
+  # ---- Harvesting and crafting -------------------------------------------
+  - name: mining_output
+    group: "Harvesting and crafting"
+    label: "Mining output"
+    description: "Resources per harvest, on foot. Higher gives more."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/Dune.GlobalMiningOutputMultiplier" }
+  - name: vehicle_mining_output
+    group: "Harvesting and crafting"
+    label: "Vehicle mining output"
+    description: "Resources per harvest from vehicles."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/Dune.GlobalVehicleMiningOutputMultiplier" }
+  - name: pvp_resource_multiplier
+    group: "Harvesting and crafting"
+    label: "PvP zone resource bonus"
+    description: "Extra resources gathered in PvP security zones."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "2.5"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/SecurityZones.PvpResourceMultiplier" }
+  - name: resource_respawn
+    group: "Harvesting and crafting"
+    label: "Resource respawn speed"
+    description: "Higher makes resources respawn sooner."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/ResourceRespawnSpeed" }
+  - name: loot_respawn
+    group: "Harvesting and crafting"
+    label: "Loot respawn time"
+    description: "Higher makes loot chests take longer to come back."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/LootRespawnSpeed" }
+  - name: water_extraction_rate
+    group: "Harvesting and crafting"
+    label: "Water extraction time"
+    description: "Higher makes water extraction take longer."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/WaterExtractionRate" }
+  - name: crafting_cost
+    group: "Harvesting and crafting"
+    label: "Crafting cost"
+    description: "0 removes crafting costs."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/CraftingCost" }
+  - name: crafting_time
+    group: "Harvesting and crafting"
+    label: "Crafting and refining time"
+    description: "0 makes crafting and refining instant."
+    type: number
+    min: 0
+    max: 5
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/CraftingTimeMultiplier" }
+  - name: fuel_burn
+    group: "Harvesting and crafting"
+    label: "Fuel burn time"
+    description: "0 removes fuel burn."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/FuelBurnTimeMultiplier" }
+  - name: inventory_volume
+    group: "Harvesting and crafting"
+    label: "Inventory volume"
+    description: "Higher lets players carry more."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/InventoryVolumeMultiplier" }
+  - name: item_durability_drain
+    group: "Harvesting and crafting"
+    label: "Item durability loss"
+    description: "0 means items never wear out."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/ItemDurabilityDrainMultiplier" }
+  - name: item_max_durability_loss
+    group: "Harvesting and crafting"
+    label: "Items lose maximum durability"
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/bEnableItemMaxDurabilityLoss" }
+  - name: item_deterioration_interval
+    group: "Harvesting and crafting"
+    label: "Item deterioration interval (seconds)"
+    description: "How often items deteriorate. 0 turns deterioration off."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserGame.ini, key: "/DeteriorationSystem.ItemDeteriorationConstants/UpdateRateInSeconds" }
+  - name: vehicle_durability_damage
+    group: "Harvesting and crafting"
+    label: "Vehicle durability damage"
+    description: "0 turns vehicle durability damage off."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/dw.VehicleDurabilityDamageMultiplier" }
+  # ---- Combat ------------------------------------------------------------
+  - name: player_damage_to_player
+    group: "Combat"
+    label: "Player damage to players"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerDamageToPlayer" }
+  - name: player_damage_to_npc
+    group: "Combat"
+    label: "Player damage to NPCs"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerDamageToNPC" }
+  - name: player_damage_to_vehicle
+    group: "Combat"
+    label: "Player damage to vehicles"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerDamageToVehicle" }
+  - name: pvp_damage_structures
+    group: "Combat"
+    label: "Player damage to unshielded bases"
+    description: "0 means structures take no PvP damage."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PVPDamageStructures" }
+  - name: npc_health
+    group: "Combat"
+    label: "NPC health"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/NPCHealth" }
+  - name: npc_damage_to_player
+    group: "Combat"
+    label: "NPC damage to players"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/NPCDamageToPlayer" }
+  - name: npc_damage_to_npc
+    group: "Combat"
+    label: "NPC damage to NPCs"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/NPCDamageToNPC" }
+  - name: npc_respawn
+    group: "Combat"
+    label: "NPC respawn speed"
+    description: "Higher makes NPCs respawn sooner."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/NPCRespawnMultiplier" }
+  - name: player_stamina_drain
+    group: "Combat"
+    label: "Stamina drain"
+    description: "Higher drains stamina faster."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerStaminaDrain" }
+  - name: player_shield_absorption
+    group: "Combat"
+    label: "Player shield absorption"
+    description: "Higher makes player shields last longer."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerShieldDamageAbsorptionMultiplier" }
+  - name: npc_shield_absorption
+    group: "Combat"
+    label: "NPC shield absorption"
+    description: "Higher makes NPC shields last longer."
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/NPCShieldDamageAbsorptionMultiplier" }
+  # ---- Experience and Landsraad ------------------------------------------
+  - name: global_xp
+    group: "Experience and Landsraad"
+    label: "Experience (all sources)"
+    description: "0 means no experience is gained."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/GlobalXpMultiplier" }
+  - name: combat_xp
+    group: "Experience and Landsraad"
+    label: "Combat experience"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/CombatXp" }
+  - name: gathering_xp
+    group: "Experience and Landsraad"
+    label: "Gathering experience"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/GatheringXp" }
+  - name: mission_xp
+    group: "Experience and Landsraad"
+    label: "Mission experience"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/MissionXp" }
+  - name: intel_points
+    group: "Experience and Landsraad"
+    label: "Intel points gained"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/IntelPointsGainMultiplier" }
+  - name: landsraad_contribution
+    group: "Experience and Landsraad"
+    label: "Landsraad contribution"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/LandsraadContributionMultiplier" }
+  - name: landsraad_specialization_xp
+    group: "Experience and Landsraad"
+    label: "Landsraad specialization experience"
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/LandsraadSpecializationXpMultiplier" }
+  - name: landsraad_faction_standing
+    group: "Experience and Landsraad"
+    label: "Landsraad faction standing"
+    description: "0 means faction standing never changes."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/LandsraadFactionStandingMultiplier" }
+  # ---- Survival ----------------------------------------------------------
+  - name: heat_buildup
+    group: "Survival"
+    label: "Heat buildup"
+    description: "0 turns heat buildup off."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/HeatBuildupRate" }
+  - name: cold_buildup
+    group: "Survival"
+    label: "Cold buildup"
+    description: "Cold on the Polar Sink. 0 turns cold buildup off."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/ColdBuildupRate" }
+  - name: thirst
+    group: "Survival"
+    label: "Thirst"
+    description: "0 turns thirst off."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/ThirstMultiplier" }
+  - name: drop_equipment_on_death
+    group: "Survival"
+    label: "Dropped on death"
+    type: select
+    options:
+      - { value: "Default", label: "Default" }
+      - { value: "All", label: "Everything" }
+      - { value: "Backpack", label: "Backpack only" }
+      - { value: "None", label: "Nothing" }
+    default: "Default"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/DropEquipmentOnDeath" }
+  - name: player_death_loot
+    group: "Survival"
+    label: "Who can loot a dead player"
+    type: select
+    options:
+      - { value: "DependsOnSecurityZone", label: "Depends on the security zone" }
+      - { value: "NeverAllowOtherPlayers", label: "Never other players" }
+      - { value: "AlwaysAllowOtherPlayers", label: "Always other players" }
+    default: "DependsOnSecurityZone"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/PlayerDeathLootRule" }
+  # ---- Sandstorms and sandworms ------------------------------------------
+  - name: sandstorms
+    group: "Sandstorms and sandworms"
+    label: "Sandstorms"
+    type: bool
+    true_value: "1"
+    false_value: "0"
+    default: "1"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/Sandstorm.Enabled" }
+  - name: sandstorm_treasure
+    group: "Sandstorms and sandworms"
+    label: "Sandstorm treasure"
+    description: "Treasure uncovered by sandstorms."
+    type: bool
+    true_value: "1"
+    false_value: "0"
+    default: "1"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/Sandstorm.Treasure.Enabled" }
+  - name: coriolis_storm
+    group: "Sandstorms and sandworms"
+    label: "Coriolis storm"
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandStormConfig/m_bCoriolisAutoSpawnEnabled" }
+  - name: dynamic_building_damage
+    group: "Sandstorms and sandworms"
+    label: "Environmental damage to buildings"
+    description: "Whether sandstorms, decay and the like can damage buildings."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/bAllowDynamicBuildingDamage" }
+  - name: sandworms
+    group: "Sandstorms and sandworms"
+    label: "Sandworms"
+    type: bool
+    true_value: "1"
+    false_value: "0"
+    default: "1"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/sandworm.dune.Enabled" }
+  - name: sandworm_consequences
+    group: "Sandstorms and sandworms"
+    label: "Lost to a sandworm"
+    type: select
+    options:
+      - { value: "Default", label: "Default" }
+      - { value: "All", label: "Everything" }
+      - { value: "Backpack", label: "Backpack only" }
+      - { value: "None", label: "Nothing" }
+    default: "All"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/SandwormConsequences" }
+  - name: sandworm_danger_zones
+    group: "Sandstorms and sandworms"
+    label: "Sandworm danger zones"
+    description: "Areas where a sandworm can attack."
+    type: bool
+    true_value: "true"
+    false_value: "false"
+    default: "true"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/Sandworm.SandwormDangerZonesEnabled" }
+  - name: sandworm_vehicle_collision
+    group: "Sandstorms and sandworms"
+    label: "Sandworms push and damage vehicles"
+    type: bool
+    true_value: "true"
+    false_value: "false"
+    default: "false"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/Vehicle.SandwormCollisionInteraction" }
+  - name: sandworm_invulnerability_on_exit
+    group: "Sandstorms and sandworms"
+    label: "Sandworm grace after leaving a vehicle (seconds)"
+    type: number
+    min: 0
+    max: 86400
+    step: 1
+    default: "900"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/Vehicle.SandwormInvulnerabilitySecondsOnExit" }
+  - name: sandworm_invulnerability_on_restart
+    group: "Sandstorms and sandworms"
+    label: "Sandworm grace after a server restart (seconds)"
+    type: number
+    min: 0
+    max: 86400
+    step: 1
+    default: "7200"
+    to: { file: usersettings/UserEngine.ini, key: "ConsoleVariables/Vehicle.SandwormInvulnerabilitySecondsOnServerRestart" }
+  # ---- Building ----------------------------------------------------------
+  - name: building_cost
+    group: "Building"
+    label: "Building cost"
+    description: "0 removes building costs."
+    type: number
+    min: 0
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/BuildingCostMultiplier" }
+  - name: building_piece_limit
+    group: "Building"
+    label: "Building piece limit"
+    type: number
+    min: 0.1
+    max: 10
+    step: 0.1
+    default: "1.0"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/BuildingPieceLimitMultiplier" }
+  - name: building_infinite_stability
+    group: "Building"
+    label: "Infinite building stability"
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "False"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/bBuildingInfiniteStability" }
+  - name: building_restrictions
+    group: "Building"
+    label: "Enforce no-build zones"
+    description: "Off lets players build in what are normally no-build zones."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/bIsBuildingRestrictionsEnabled" }
+  - name: building_limits
+    group: "Building"
+    label: "Building limits"
+    description: "Off removes the caps on structure categories and the global buildable limit. Funcom notes players' game clients need the same setting."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.BuildingSettings/m_bBuildingRestrictionLimitsEnabled" }
+  - name: landclaim_segments
+    group: "Building"
+    label: "Land claim extension segments"
+    description: "Funcom notes players' game clients need the same setting."
+    type: number
+    min: 0
+    max: 100
+    step: 1
+    default: "6"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.BuildingSettings/m_MaxNumLandclaimSegments" }
+  - name: blueprint_extensions
+    group: "Building"
+    label: "Land claim expansions"
+    type: number
+    min: 0
+    max: 100
+    step: 1
+    default: "4"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.BuildingSettings/m_BuildingBlueprintMaxExtensions" }
+  - name: base_backup_extensions
+    group: "Building"
+    label: "Base backup expansions"
+    type: number
+    min: 0
+    max: 100
+    step: 1
+    default: "8"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.BuildingSettings/m_BaseBackupMaxExtensions" }
+  - name: base_backup_hours
+    group: "Building"
+    label: "Base backup window (hours)"
+    description: "How long after a base was built or last backed up its sub-fief console can still back it up."
+    type: number
+    min: 0
+    max: 720
+    step: 1
+    default: "16"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/BaseBackupToolTimeRestriction" }
+  - name: override_fief_limits
+    group: "Building"
+    label: "One base limit for every map"
+    description: "Off, each map keeps its own limit on how many bases a player can own. On, the limit below applies everywhere instead."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "False"
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/bOverrideFiefdomMapLimits" }
+  - name: fief_limit
+    group: "Building"
+    label: "Bases per player"
+    description: "Used only when one base limit applies to every map."
+    type: number
+    min: 0
+    max: 10
+    step: 1
+    default: "3"
+    show_if: { name: override_fief_limits, equals: "True" }
+    to: { file: usersettings/UserServerCustomSettings.ini, key: "/Script/DuneSandbox.UserServerCustomSettings/FiefdomLimit" }
+  # ---- PvP ---------------------------------------------------------------
+  - name: pvp_all_partitions
+    group: "PvP"
+    label: "PvP everywhere"
+    description: "Allows PvP on every map, whatever the map's own setting."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "False"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.PvpPveSettings/m_bShouldForceEnablePvpOnAllPartitions" }
+  - name: security_zones
+    group: "PvP"
+    label: "Security zones"
+    description: "Off allows PvP and abilities everywhere."
+    type: bool
+    true_value: "True"
+    false_value: "False"
+    default: "True"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SecurityZonesSubsystem/m_bAreSecurityZonesEnabled" }
+  # ---- Sandworm threat ---------------------------------------------------
+  - name: threat_spice_pickup
+    group: "Sandworm threat"
+    label: "Picking up spice"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "10.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/HarvestSpicePickupThreatUnit" }
+  - name: threat_spice_coalesce
+    group: "Sandworm threat"
+    label: "Spice coalescing"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "10.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/HarvestSpiceCoalesceThreatUnit" }
+  - name: threat_flour_sand_pickup
+    group: "Sandworm threat"
+    label: "Picking up flour sand"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "10.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/HarvestFlourSandPickupThreatUnit" }
+  - name: threat_flour_sand_coalesce
+    group: "Sandworm threat"
+    label: "Flour sand coalescing"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "10.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/HarvestFlourSandCoalesceThreatUnit" }
+  - name: threat_walking
+    group: "Sandworm threat"
+    label: "Walking (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "15.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/WalkingThreatPerSec" }
+  - name: threat_crouching
+    group: "Sandworm threat"
+    label: "Crouching (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "15.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/CrouchingThreatPerSec" }
+  - name: threat_running
+    group: "Sandworm threat"
+    label: "Running (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "20.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/RunningThreatPerSec" }
+  - name: threat_sprinting
+    group: "Sandworm threat"
+    label: "Sprinting (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "20.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/SprintingThreatPerSec" }
+  - name: threat_hyper_sprinting
+    group: "Sandworm threat"
+    label: "Hyper-sprinting (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "90.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/HyperSprintingThreatPerSec" }
+  - name: threat_dashing
+    group: "Sandworm threat"
+    label: "Dashing (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "90.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/DashingThreatPerSec" }
+  - name: threat_suspending
+    group: "Sandworm threat"
+    label: "Suspensor use (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "200.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/SuspendingThreatPerSec" }
+  - name: threat_drumsand
+    group: "Sandworm threat"
+    label: "Drum sand (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "200.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/DrumsandThreatPerSec" }
+  - name: threat_shielding
+    group: "Sandworm threat"
+    label: "Shield use (per second)"
+    type: number
+    min: 0
+    max: 10000
+    step: 0.1
+    default: "500.0"
+    to: { file: usersettings/UserGame.ini, key: "/Script/DuneSandbox.SandwormSettings/ShieldingThreatPerSec" }
+
+# Files Funcom's Kubernetes operators would otherwise have mounted into each
+# service. Sidecar volumes live under the server's own directory at
+# volumes/<role>/<from>, which is where these are written.
+config:
+  files:
+    - { path: volumes/admin-rmq/ygg/ygg.conf, source_path: configs/rabbitmq-admin.conf, manage: always }
+    - { path: volumes/admin-rmq/ygg/enabled_plugins, source_path: configs/rabbitmq-enabled-plugins, manage: always }
+    - { path: volumes/game-rmq/ygg/ygg.conf, source_path: configs/rabbitmq-game.conf, manage: always }
+    - { path: volumes/game-rmq/ygg/enabled_plugins, source_path: configs/rabbitmq-enabled-plugins, manage: always }
+    - { path: volumes/director/conf/director.ini, source_path: configs/director.ini, manage: always }
+    - { path: volumes/gateway/conf/gateway.ini, source_path: configs/gateway.ini, manage: always }
+    - { path: volumes/db-init/ygg/db_init.py, source_path: configs/db_init.py, manage: always }
+    - { path: volumes/partitions/ygg/sync_partitions.py, source_path: configs/sync_partitions.py, manage: always }
+    - { path: volumes/partitions/ygg/director.ini, source_path: configs/director.ini, manage: always }
+    - { path: volumes/sietch/ygg/register_sietch.py, source_path: configs/register_sietch.py, manage: always }
+    - { path: volumes/igwo-probe/ygg/igwo_probe.py, source_path: configs/igwo_probe.py, manage: always }
+    - { path: volumes/market/ygg/market.sh, source_path: configs/market.sh, manage: always }
+    - { path: volumes/market/ygg/market-setup.sql, source_path: configs/market-setup.sql, manage: always }
+    - { path: volumes/market/ygg/market-restock.sql, source_path: configs/market-restock.sql, manage: always }
+    - { path: volumes/market/ygg/market-buyback.sql, source_path: configs/market-buyback.sql, manage: always }
+    - { path: volumes/market/ygg/market-stock.sql, source_path: configs/market-stock.sql, manage: always }
+    - { path: volumes/market/ygg/market-plan.csv, source_path: configs/market-plan.csv, manage: always }
+    # Imported by dune-admin once, into an empty store; see the file's header.
+    - { path: volumes/director-panel/data/config.yaml, source_path: configs/dune-admin.yaml, manage: always }
+    # The game's own settings files (see settings: above), copied into
+    # Saved/UserSettings by the primary's command at every start. Patched
+    # rather than written whole, so a key added by hand to these copies on the
+    # Files tab survives (an edit in Saved/UserSettings itself is overwritten
+    # at the next start). Custom is what makes the game apply
+    # UserServerCustomSettings.ini at all.
+    - path: usersettings/UserServerCustomSettings.ini
+      parser: ini
+      manage: patch
+      set: { "/Script/DuneSandbox.UserServerCustomSettings/DifficultyLevel": Custom }
+    - { path: usersettings/UserGame.ini, parser: ini, manage: patch }
+    - { path: usersettings/UserEngine.ini, parser: ini, manage: patch }
+
+migrations:
+  # 0.7.x's experimental single extra Sietch; a cluster member per Sietch
+  # replaces it (0.8.0).
+  - drop: sietches
 
 stop:
   # Confirmed from real deployment: SIGTERM with a long timeout, not a
@@ -631,54 +2063,1029 @@ connect:
 backup:
   include: [saved]
 
+# The battlegroup's characters, managed through the game's own database
+# (ADR-231: Yggdrasil 0.92). The database is one of the cluster's services,
+# so these appear on the cluster's Tools tab and the services server's, and
+# run against the database the whole battlegroup shares.
+#
+# A character has two ids: currency hangs off its player controller, its
+# inventories off its pawn. Solari go through the game's own
+# adjust_player_virtual_currency_balance, which adds a delta (so a running
+# server's own changes are never overwritten) and logs the change; the
+# server reads a wallet at login, so a character sees a grant after logging
+# in again. Items are written into the backpack only while the character is
+# offline, the way dune-admin's database path does: a running server holds
+# an online character's inventory and would save over it.
+tools:
+  # The battlegroup's map servers as the game itself records them: every map
+  # server that has checked in (farm_state, one row per running server,
+  # written by the server) joined to the partition it runs (world_partition).
+  # A Polar Sink is named for the Sietch whose dimension it shares. Shown on
+  # the cluster's Overview, refreshed every minute (yggdrasil ADR-244).
+  - id: battlegroup
+    name: Battlegroup
+    description: The map servers running now, as the game records them, with who is on each.
+    list:
+      overview: true
+      sql: >-
+        select w.partition_id as partition,
+        case f.map when 'Survival_1' then 'Hagga Basin' when 'PolarCap_1' then 'Polar Sink'
+        when 'DeepDesert_1' then 'Deep Desert' when 'SH_Arrakeen' then 'Arrakeen'
+        when 'SH_HarkoVillage' then 'Harko Village' else f.map end as map,
+        case when f.map in ('Survival_1', 'PolarCap_1') then coalesce((select s.label
+        from dune.world_partition s where s.map = 'Survival_1'
+        and s.dimension_index = w.dimension_index order by s.partition_id limit 1), '')
+        else '' end as sietch,
+        f.connected_players as players,
+        case when f.alive then 'up' else 'down' end as state,
+        f.revision as build
+        from dune.farm_state f
+        left join dune.world_partition w on w.server_id = f.server_id
+        order by case f.map when 'Survival_1' then 0 when 'PolarCap_1' then 1 else 2 end,
+        w.dimension_index, w.partition_id
+      key: partition
+      columns:
+        - { name: map, label: Map }
+        - { name: sietch, label: Sietch }
+        - { name: players, label: Players }
+        - { name: state, label: State }
+        - { name: partition, label: Partition }
+        - { name: build, label: Build }
+
+  # Who is on, as the game records it: a character online and the map server
+  # it is on. Read every minute for the player counts on the fleet, the
+  # cluster and /players, and for an automatic update's wait for an empty
+  # battlegroup (yggdrasil ADR-245). On a Sietch's Hagga Basin or Polar Sink
+  # the dimension is the Sietch's cluster ordinal, which files the player
+  # under that Sietch; anyone on a shared map is on the services server.
+  #
+  # Its actions are the game's own admin commands (yggdrasil ADR-246): a
+  # message published on the game broker's heartbeats exchange with the
+  # game backend as its sender, which the map server holding the player acts
+  # on at once. Published with rabbitmqctl eval inside game-rmq, the way
+  # dune-admin does (its AuthToken is the game's fixed one, not a secret of
+  # this battlegroup); every value typed reaches the message only through
+  # json and b64. fls is the account id those commands name a player by.
+  - id: players-online
+    name: Players online
+    description: Who is on the battlegroup now, and on which map; act on any of them in game.
+    list:
+      players: true
+      sql: >-
+        select p.character_name as player,
+        case f.map when 'Survival_1' then 'Hagga Basin' when 'PolarCap_1' then 'Polar Sink'
+        when 'DeepDesert_1' then 'Deep Desert' when 'SH_Arrakeen' then 'Arrakeen'
+        when 'SH_HarkoVillage' then 'Harko Village' else coalesce(f.map, '') end as map,
+        case when f.map in ('Survival_1', 'PolarCap_1') then w.dimension_index end as ordinal,
+        p.last_login_time as since,
+        coalesce(ac."user", '') as fls,
+        coalesce(ac.funcom_id, '') as funcom,
+        coalesce(p.server_id, '') as server,
+        coalesce(round(((a.transform).location).x)::bigint::text, '') as spawn_x,
+        coalesce(round(((a.transform).location).y)::bigint::text, '') as spawn_y,
+        coalesce(round(((a.transform).location).z)::bigint::text, '') as spawn_z
+        from dune.player_state p
+        left join dune.farm_state f on f.server_id = p.server_id
+        left join dune.world_partition w on w.server_id = p.server_id
+        left join dune.accounts ac on ac.id = p.account_id
+        left join dune.actors a on a.id = p.player_pawn_id
+        where p.online_status = 'Online'
+        order by p.character_name
+      key: fls
+      columns:
+        - { name: player, label: Character }
+        - { name: map, label: Map }
+        - { name: since, label: Logged in }
+        - { name: ordinal, hidden: true }
+        - { name: fls, hidden: true }
+        - { name: funcom, hidden: true }
+        - { name: server, hidden: true }
+        - { name: spawn_x, hidden: true }
+        - { name: spawn_y, hidden: true }
+        - { name: spawn_z, hidden: true }
+    actions:
+      - id: spawn-vehicle
+        name: Spawn vehicle
+        description: >-
+          A vehicle beside the character, about ten metres off where the game
+          last saved them (an ornithopter thirty, and lifted clear of the
+          ground). A character that has just moved may find it behind them.
+        row: true
+        inputs:
+          - name: vehicle
+            label: Vehicle
+            type: select
+            default: light-t6
+            options:
+              - { value: light-t4, label: "Ornithopter (Light), T4 Inventory" }
+              - { value: light-t5, label: "Ornithopter (Light), T5 Boost" }
+              - { value: light-t6, label: "Ornithopter (Light), T6 Combat" }
+              - { value: light-t6p, label: "Ornithopter (Light), T6 Polar" }
+              - { value: medium-t5, label: "Ornithopter (Medium), T5 Inventory" }
+              - { value: medium-t6, label: "Ornithopter (Medium), T6 Combat" }
+              - { value: medium-t6p, label: "Ornithopter (Medium), T6 Polar" }
+              - { value: transport-t6, label: "Ornithopter (Transport), T6 Boost" }
+              - { value: transport-t6p, label: "Ornithopter (Transport), T6 Polar" }
+              - { value: sandbike-t1, label: "Sandbike, T1 Extra seat" }
+              - { value: sandbike-t2, label: "Sandbike, T2 Inventory" }
+              - { value: sandbike-t3, label: "Sandbike, T3 Boost" }
+              - { value: sandbike-t4, label: "Sandbike, T4 Scanner" }
+              - { value: sandbike-t5, label: "Sandbike, T5" }
+              - { value: sandbike-t6, label: "Sandbike, T6" }
+              - { value: sandbike-t6p, label: "Sandbike, T6 Polar" }
+              - { value: buggy-t3, label: "Buggy, T3 Inventory" }
+              - { value: buggy-t4, label: "Buggy, T4 Boost" }
+              - { value: buggy-t5, label: "Buggy, T5 Mining" }
+              - { value: buggy-t6, label: "Buggy, T6 Combat" }
+              - { value: buggy-t6p, label: "Buggy, T6 Polar" }
+              - { value: treadwheel-t4, label: "Treadwheel, T4 Passenger" }
+              - { value: treadwheel-t5, label: "Treadwheel, T5 Inventory" }
+              - { value: treadwheel-t6, label: "Treadwheel, T6 Boost" }
+              - { value: sandcrawler-t6, label: "Sandcrawler, T6 Harvesting" }
+              - { value: tank-fire, label: "Assault tank, T6 Flamethrower" }
+              - { value: tank-dart, label: "Assault tank, T6 Dart launcher" }
+              - { value: container, label: "Container vehicle" }
+              - { value: water-container, label: "Water container vehicle" }
+          - { name: keep, label: Keep it (saved with the world), type: bool, true_value: "1", false_value: "0", default: "1" }
+        confirm: "Spawn a {{.Inputs.vehicle}} beside {{.Row.player}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              {{- $v := index (dict
+              "light-t4" (list "OrnithopterLight" "T4_Inventory" 3000 700)
+              "light-t5" (list "OrnithopterLight" "T5_Boost" 3000 700)
+              "light-t6" (list "OrnithopterLight" "T6_Combat" 3000 700)
+              "light-t6p" (list "OrnithopterLight" "T6_Polar" 3000 700)
+              "medium-t5" (list "OrnithopterMedium" "T5_Inventory" 3000 700)
+              "medium-t6" (list "OrnithopterMedium" "T6_Combat" 3000 700)
+              "medium-t6p" (list "OrnithopterMedium" "T6_Polar" 3000 700)
+              "transport-t6" (list "OrnithopterTransport" "T6_Boost" 3000 700)
+              "transport-t6p" (list "OrnithopterTransport" "T6_Polar" 3000 700)
+              "sandbike-t1" (list "Sandbike" "T1_ExtraSeat" 1000 200)
+              "sandbike-t2" (list "Sandbike" "T2_Inventory" 1000 200)
+              "sandbike-t3" (list "Sandbike" "T3_Boost" 1000 200)
+              "sandbike-t4" (list "Sandbike" "T4_Scanner" 1000 200)
+              "sandbike-t5" (list "Sandbike" "T5" 1000 200)
+              "sandbike-t6" (list "Sandbike" "T6" 1000 200)
+              "sandbike-t6p" (list "Sandbike" "T6_Polar" 1000 200)
+              "buggy-t3" (list "Buggy" "T3_Inventory" 1000 200)
+              "buggy-t4" (list "Buggy" "T4_Boost" 1000 200)
+              "buggy-t5" (list "Buggy" "T5_Mining" 1000 200)
+              "buggy-t6" (list "Buggy" "T6_Combat" 1000 200)
+              "buggy-t6p" (list "Buggy" "T6_Polar" 1000 200)
+              "treadwheel-t4" (list "TreadWheel" "T4_Passenger" 1000 200)
+              "treadwheel-t5" (list "TreadWheel" "T5_Inventory" 1000 200)
+              "treadwheel-t6" (list "TreadWheel" "T6_Boost" 1000 200)
+              "sandcrawler-t6" (list "Sandcrawler" "T6_Harvesting" 1000 200)
+              "tank-fire" (list "Tank" "T6_CombatFire" 1000 200)
+              "tank-dart" (list "Tank" "T6_CombatDart" 1000 200)
+              "container" (list "ContainerVehicle" "Container" 1000 200)
+              "water-container" (list "WaterContainerVehicle" "Container" 1000 200)) .Inputs.vehicle -}} Outer = base64:decode(<<"{{b64 (json (dict "Version" 2
+              "AuthToken" "Nu6VmPWUMvdPMeB7qErr" "MessageContent" (json (dict "ServerCommand"
+              "SpawnVehicleAt" "PlayerId" .Row.fls "ClassName" (index $v 0) "TemplateName" (index $v 1)
+              "X" (float (add .Row.spawn_x (index $v 2))) "Y" (float .Row.spawn_y) "Z" (float (add
+              .Row.spawn_z (index $v 3))) "Rotation" (float 0) "Persistent" (float .Inputs.keep)))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>),
+              X = rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: give-item
+        name: Give item
+        description: >-
+          Into the character's inventory at once, while they are online. The
+          item is the game's template id, suggested from the items already in
+          the world as you type.
+        row: true
+        inputs:
+          - { name: template, label: Item template id, type: combo, default: "", forbidden_chars: " ",
+              options_from: { tool: items, value: template, hint: seen } }
+          - { name: quantity, label: Quantity, type: number, min: 1, max: 10000, step: 1, default: "1" }
+        confirm: "Give {{.Inputs.quantity}} × {{.Inputs.template}} to {{.Row.player}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "AddItemToInventory" "PlayerId" .Row.fls
+              "ItemName" .Inputs.template "Quantity" (int .Inputs.quantity) "Durability" 1.0))))}}">>),
+              XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X =
+              rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: refill-water
+        name: Refill water
+        description: Fills every water container the character carries.
+        row: true
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "UpdateAllWaterFillables" "PlayerId" .Row.fls
+              "WaterAmount" 1000000))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>),
+              X = rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: award-xp
+        name: Award XP
+        description: >-
+          Experience toward the character's level, at once, while they are
+          online. The game applies the battlegroup's experience rates to it
+          (Experience and Landsraad in Settings), so at an all-sources rate of
+          2 an award of 1000 adds 2000. Their total shows in the Characters
+          list once the game has saved it.
+        row: true
+        inputs:
+          - { name: amount, label: Experience, type: number, min: 1, max: 1000000, step: 1, default: "1000" }
+        confirm: "Award {{.Inputs.amount}} XP to {{.Row.player}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "AwardXP" "PlayerId" .Row.fls
+              "Experience" (int .Inputs.amount) "Category" "Combat"))))}}">>), XName = rabbit_misc:r(<<"/">>,
+              exchange, <<"heartbeats">>), X = rabbit_exchange:lookup_or_die(XName), MsgId =
+              <<"yggdrasil-{{unixnow}}">>, P = {list_to_atom("P_basic"), <<"Content">>, undefined, [],
+              undefined, undefined, undefined, undefined, undefined, MsgId, undefined, undefined,
+              <<"fls">>, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer),
+              {ok, Msg} = rabbit_basic:message(XName, <<"notifications">>, Content),
+              rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: skill-points
+        name: Set unspent skill points
+        row: true
+        inputs:
+          - { name: points, label: Unspent skill points, type: number, min: 0, max: 1000, step: 1, default: "10" }
+        confirm: "Set {{.Row.player}}'s unspent skill points to {{.Inputs.points}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "SkillsSetUnspentSkillPoints" "PlayerId"
+              .Row.fls "SkillPoints" (int .Inputs.points)))))}}">>), XName = rabbit_misc:r(<<"/">>,
+              exchange, <<"heartbeats">>), X = rabbit_exchange:lookup_or_die(XName), MsgId =
+              <<"yggdrasil-{{unixnow}}">>, P = {list_to_atom("P_basic"), <<"Content">>, undefined, [],
+              undefined, undefined, undefined, undefined, undefined, MsgId, undefined, undefined,
+              <<"fls">>, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer),
+              {ok, Msg} = rabbit_basic:message(XName, <<"notifications">>, Content),
+              rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: teleport
+        name: Teleport to…
+        description: >-
+          Moves the character to where another character on the same map server
+          was last saved, a step to one side. Both must be online on the same
+          map server (the same Sietch, for Hagga Basin and Polar Sink); a
+          character who has just moved may be found a little behind.
+        row: true
+        inputs:
+          - name: to
+            label: To
+            type: select
+            options_from: { value: fls, label: player, hint: map }
+        confirm: "Teleport {{.Row.player}} to {{.Picked.to.player}} ({{.Picked.to.map}})?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              {{- if eq .Row.fls .Picked.to.fls -}} erlang:error('pick a character other than the one being moved').
+              {{- else if ne .Row.server .Picked.to.server -}} erlang:error('the two characters are not on the same map server').
+              {{- else -}} Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "TeleportTo" "PlayerId" .Row.fls
+              "X" (float (add .Picked.to.spawn_x 150)) "Y" (float .Picked.to.spawn_y)
+              "Z" (float (add .Picked.to.spawn_z 50))))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>),
+              X = rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+              {{- end }}
+      - id: whisper
+        name: Whisper
+        description: >-
+          A private chat message from a character you pick, who need not be
+          online. It appears under that character's name, so keep a character
+          named for the job (Admin, GM) to send from.
+        row: true
+        inputs:
+          - name: from
+            label: Sent from
+            type: select
+            options_from: { tool: characters, value: id, label: name, hint: status }
+          - { name: message, label: Message }
+        confirm: "Whisper to {{.Row.player}} from {{.Picked.from.name}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Type" "TextChat" "Content" (json (dict
+              "m_Id" (printf "yggdrasil-%d" unixnow) "m_ChannelType" "Whispers" "m_SubChannelId" .Row.funcom
+              "m_bUseSpoofedUserName" false "m_SpoofedUserNameFrom" (dict "m_TableId" ""
+              "m_Key" "" "m_UnlocalizedName" "") "m_FuncomIdFrom" .Picked.from.funcom
+              "m_UserNameTo" .Row.player "m_Message" (dict "m_UnlocalizedMessage" .Inputs.message
+              "m_LocalizedMessage" (dict "m_TableId" "" "m_Key" "" "m_FormatArgs" (list)))
+              "m_Timestamp" (utcnow "2006.01.02-15.04.05") "m_OriginLocation" (dict "X" 0 "Y" 0 "Z" 0)
+              "m_HasSeenMessage" false))))}}">>), Routing = base64:decode(<<"{{b64 .Row.funcom}}">>),
+              Sender = base64:decode(<<"{{b64 .Picked.from.fls}}">>), XName = rabbit_misc:r(<<"/">>,
+              exchange, <<"chat.whispers">>), X = rabbit_exchange:lookup_or_die(XName), MsgId =
+              <<"yggdrasil-whisper-{{unixnow}}">>, P = {list_to_atom("P_basic"), <<"Content">>, undefined, [],
+              undefined, undefined, undefined, undefined, undefined, MsgId, undefined, <<"text_chat">>,
+              Sender, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer),
+              {ok, Msg} = rabbit_basic:message(XName, Routing, Content),
+              rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: kick
+        name: Kick
+        description: Disconnects the character; they can log in again at once.
+        row: true
+        danger: true
+        confirm: "Kick {{.Row.player}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "KickPlayer" "PlayerId" .Row.fls))))}}">>),
+              XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X =
+              rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: reset-progression
+        name: Reset progression
+        description: Sends the character back to the start of their progression. There is no undo.
+        row: true
+        danger: true
+        confirm: "Reset {{.Row.player}}'s progression? There is no undo."
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "ResetProgression" "PlayerId"
+              .Row.fls))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X =
+              rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+
+  # Map chat, as the game's chat service sends it: a TextChat message on the
+  # Map channel, from a character's account, published to the queue of each
+  # player on that map server (<fls>_queue on the broker's default exchange),
+  # the way the community console delivers it.
+  - id: map-chat
+    name: Map chat
+    description: >-
+      The map servers with players on them now. Say puts a message in a map
+      server's map chat, from a character you pick.
+    list:
+      sql: >-
+        select p.server_id as server,
+        case f.map when 'Survival_1' then 'Hagga Basin' when 'PolarCap_1' then 'Polar Sink'
+        when 'DeepDesert_1' then 'Deep Desert' when 'SH_Arrakeen' then 'Arrakeen'
+        when 'SH_HarkoVillage' then 'Harko Village' else coalesce(f.map, '') end as map,
+        case when f.map in ('Survival_1', 'PolarCap_1') then coalesce((select s.label
+        from dune.world_partition s where s.map = 'Survival_1'
+        and s.dimension_index = w.dimension_index order by s.partition_id limit 1), '')
+        else '' end as sietch,
+        count(distinct ac."user") as players,
+        string_agg(distinct ac."user" || '_queue', ',') as queues
+        from dune.player_state p
+        join dune.accounts ac on ac.id = p.account_id
+        left join dune.farm_state f on f.server_id = p.server_id
+        left join dune.world_partition w on w.server_id = p.server_id
+        where p.online_status = 'Online' and coalesce(ac."user", '') <> ''
+        and p.server_id is not null
+        group by p.server_id, f.map, w.dimension_index
+        order by 2, 3
+      key: server
+      columns:
+        - { name: map, label: Map }
+        - { name: sietch, label: Sietch }
+        - { name: players, label: Players }
+        - { name: server, hidden: true }
+        - { name: queues, hidden: true }
+    actions:
+      - id: say
+        name: Say
+        description: >-
+          A message in the map chat of everyone on this map server, from a
+          character you pick, who need not be online. It appears under that
+          character's name.
+        row: true
+        inputs:
+          - name: from
+            label: Sent from
+            type: select
+            options_from: { tool: characters, value: id, label: name, hint: status }
+          - { name: message, label: Message }
+        confirm: "Say this in {{.Row.map}}{{if .Row.sietch}} ({{.Row.sietch}}){{end}} map chat as {{.Picked.from.name}}?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Type" "TextChat" "content" (json (dict
+              "m_Id" (printf "yggdrasil-%d" unixnow) "m_ChannelType" "Map"
+              "m_bUseSpoofedUserName" false "m_SpoofedUserNameFrom" (dict "m_TableId" "" "m_Key" ""
+              "m_UnlocalizedName" "") "m_FuncomIdFrom" .Picked.from.funcom "m_UserNameTo" ""
+              "m_Message" (dict "m_UnlocalizedMessage" .Inputs.message "m_LocalizedMessage" (dict
+              "m_TableId" "" "m_Key" "" "m_FormatArgs" (list))) "m_Timestamp" (utcnow
+              "2006.01.02-15.04.05") "m_OriginLocation" (dict "X" 0 "Y" 0 "Z" 0)
+              "m_HasSeenMessage" false))))}}">>), Sender = base64:decode(<<"{{b64 .Picked.from.fls}}">>),
+              Queues = binary:split(base64:decode(<<"{{b64 .Row.queues}}">>), <<",">>, [global, trim_all]),
+              XName = rabbit_misc:r(<<"/">>, exchange, <<"">>), X = rabbit_exchange:lookup_or_die(XName),
+              Sent = lists:map(fun(Q) -> P = {list_to_atom("P_basic"), <<"Content">>, undefined, [],
+              undefined, undefined, undefined, undefined, undefined, <<"yggdrasil-map-chat-{{unixnow}}">>,
+              undefined, <<"text_chat">>, Sender, <<"fls_backend">>, undefined}, Content =
+              rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName, Q, Content),
+              rabbit_queue_type:publish_at_most_once(X, Msg) end, Queues),
+              io:format("sent to ~b player(s): ~p~n", [length(Queues), Sent]).
+
+  - id: wanted-maps
+    name: Maps started on demand
+    description: >-
+      The on-demand maps the director has asked for, each running in its own
+      container on the services server while it is listed. Needs the
+      On-demand maps (IGWO) add-on running and Start maps on demand on.
+    list:
+      exec:
+        container: igwo-probe
+        command: [sh, -c, "cat /data/wanted.txt 2>/dev/null; true"]
+      pattern: '^(?P<map>\S+) (?P<partition>\d+) (?P<scale>\S+)$'
+      key: map
+      columns:
+        - { name: map, label: Map }
+        - { name: partition, label: Partition }
+        - { name: scale, hidden: true }
+    actions:
+      - id: stop-map
+        name: Restart map
+        description: >-
+          Stops the map's container, as if the director had scaled it to zero.
+          Anyone on it is disconnected, and while players still need the map
+          the director starts it again at once. A map nobody needs any more is
+          scaled down by the director on its own.
+        row: true
+        confirm: "Restart {{.Row.map}}? Anyone on it is disconnected while it starts again."
+        exec:
+          container: igwo-probe
+          command:
+            - python3
+            - -c
+            - "import sys, urllib.parse, urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/release?map=' + urllib.parse.quote(sys.argv[1]), timeout=10)"
+            - "{{.Row.map}}"
+
+  # Messages to everyone on the battlegroup, the same way: a ServiceBroadcast
+  # published on the game broker. A shutdown warning is a countdown on every
+  # player's screen; it stops nothing (schedule the restart itself on the
+  # Schedule tab).
+  - id: announcements
+    name: Announcements
+    description: Messages on every player's screen.
+    actions:
+      - id: broadcast
+        name: Broadcast
+        inputs:
+          - { name: title, label: Title, default: "Server notice" }
+          - { name: message, label: Message }
+          - { name: seconds, label: Seconds on screen, type: number, min: 5, max: 600, step: 1, default: "30" }
+        confirm: "Show “{{.Inputs.title}}” to everyone on the battlegroup?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "ServiceBroadcast" "BroadcastType" "Generic"
+              "BroadcastPayload" (dict "BroadcastDuration" (int .Inputs.seconds) "LocalizedText" (list
+              (dict "Key" "en" "Title" .Inputs.title "Body" .Inputs.message)))))))}}">>), XName =
+              rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X =
+              rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: shutdown-warning
+        name: Shutdown warning
+        description: A countdown on every player's screen. It does not stop anything itself.
+        inputs:
+          - name: kind
+            label: Reason
+            type: select
+            default: Restart
+            options:
+              - { value: Restart, label: Restart }
+              - { value: Maintenance, label: Maintenance }
+              - { value: Update, label: Update }
+          - { name: minutes, label: Minutes from now, type: number, min: 1, max: 240, step: 1, default: "10" }
+        confirm: "Warn everyone of a {{.Inputs.kind}} in {{.Inputs.minutes}} minutes?"
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "ServiceBroadcast" "BroadcastType"
+              "ServerShutdown" "BroadcastPayload" (dict "ShutdownType" .Inputs.kind "ShouldCancel" false
+              "ShutdownTimestamp" (add (unixnow) (mul .Inputs.minutes 60)) "BroadcastFrequency" 60
+              "ShutdownDuration" (mul .Inputs.minutes 60) "BroadcastDuration" 30 "DateTimestamp"
+              (unixnow))))))}}">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X =
+              rabbit_exchange:lookup_or_die(XName), MsgId = <<"yggdrasil-{{unixnow}}">>, P =
+              {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined,
+              undefined, undefined, MsgId, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined},
+              Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName,
+              <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).
+      - id: cancel-shutdown-warning
+        name: Cancel shutdown warning
+        confirm: Take the shutdown countdown off every player's screen?
+        exec:
+          container: game-rmq
+          command:
+            - rabbitmqctl
+            - eval
+            - >-
+              Outer = base64:decode(<<"{{b64 (json (dict "Version" 2 "AuthToken" "Nu6VmPWUMvdPMeB7qErr"
+              "MessageContent" (json (dict "ServerCommand" "ServiceBroadcast" "BroadcastType"
+              "ServerShutdown" "BroadcastPayload" (dict "ShutdownType" "Restart" "ShouldCancel" true
+              "ShutdownTimestamp" (unixnow) "BroadcastFrequency" 60 "ShutdownDuration" 0
+              "BroadcastDuration" 30 "DateTimestamp" (unixnow))))))}}">>), XName = rabbit_misc:r(<<"/">>,
+              exchange, <<"heartbeats">>), X = rabbit_exchange:lookup_or_die(XName), MsgId =
+              <<"yggdrasil-{{unixnow}}">>, P = {list_to_atom("P_basic"), <<"Content">>, undefined, [],
+              undefined, undefined, undefined, undefined, undefined, MsgId, undefined, undefined,
+              <<"fls">>, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer),
+              {ok, Msg} = rabbit_basic:message(XName, <<"notifications">>, Content),
+              rabbit_queue_type:publish_at_most_once(X, Msg).
+
+  - id: characters
+    name: Characters
+    description: Every character on the battlegroup, with its Solari.
+    list:
+      sql: >-
+        select ps.player_controller_id as id, ps.player_pawn_id as pawn,
+        ps.character_name as name, ps.online_status::text as status,
+        ps.last_login_time as last_login, coalesce(b.balance, 0) as solari,
+        coalesce(ac."user", '') as fls, coalesce(ac.funcom_id, '') as funcom,
+        coalesce((select (fe.components->'FLevelComponent'->1->>'TotalXPEarned')::bigint
+        from dune.actor_fgl_entities afe join dune.fgl_entities fe on fe.entity_id = afe.entity_id
+        where afe.actor_id = ps.player_pawn_id and afe.slot_name = 'DuneCharacter'
+        and fe.components ? 'FLevelComponent' limit 1), 0) as xp
+        from dune.player_state ps
+        left join dune.accounts ac on ac.id = ps.account_id
+        left join dune.player_virtual_currency_balances b
+        on b.player_controller_id = ps.player_controller_id and b.currency_id = 'Solaris'
+        order by ps.character_name
+      key: id
+      columns:
+        - { name: id, hidden: true }
+        - { name: pawn, hidden: true }
+        - { name: name, label: Character }
+        - { name: status, label: Status }
+        - { name: solari, label: Solari }
+        - { name: xp, label: XP }
+        - { name: last_login, label: Last login }
+        - { name: fls, hidden: true }
+        - { name: funcom, hidden: true }
+    actions:
+      - id: grant-solari
+        name: Grant Solari
+        description: >-
+          Added to the character's wallet at once. A character that is online
+          sees it after logging in again.
+        row: true
+        inputs:
+          - { name: amount, label: Amount, type: number, min: 1, max: 1000000000, step: 1, default: "100000" }
+        confirm: "Grant {{.Inputs.amount}} Solari to {{.Row.name}}?"
+        sql: >-
+          select dune.adjust_player_virtual_currency_balance(:row.id::bigint, 'Solaris', :amount::bigint)
+          as new_balance
+      - id: remove-solari
+        name: Remove Solari
+        description: Taken from the character's wallet, never below zero.
+        row: true
+        danger: true
+        inputs:
+          - { name: amount, label: Amount, type: number, min: 1, max: 1000000000, step: 1, default: "100000" }
+        confirm: "Take up to {{.Inputs.amount}} Solari from {{.Row.name}}?"
+        sql: >-
+          select dune.adjust_player_virtual_currency_balance(:row.id::bigint, 'Solaris',
+          -least(:amount::bigint, coalesce((select balance from dune.player_virtual_currency_balances
+          where player_controller_id = :row.id::bigint and currency_id = 'Solaris'), 0)))
+          as new_balance
+      - id: inventory
+        name: View inventory
+        row: true
+        sql: >-
+          select i.template_id as item, i.stack_size as quantity, i.quality_level as quality
+          from dune.items i join dune.inventories inv on inv.id = i.inventory_id
+          where inv.actor_id = :row.pawn::bigint and inv.inventory_type = 0
+          order by i.template_id
+      - id: give-item
+        name: Give item
+        description: >-
+          Puts one stack in the character's backpack. Only while the character
+          is offline: for an online one nothing changes (0 rows). The item is the
+          game's template id (as View inventory lists them), suggested from the
+          items already in the world as you type; an id nobody owns yet can still
+          be typed. The backpack's size limits are not checked.
+        row: true
+        inputs:
+          # A combo over the Items in the world list, not a select: the list is
+          # only what exists now, and an item nobody owns has no row in it. It
+          # needs Yggdrasil 0.96 (options_from); an older control plane skips
+          # this whole seed.
+          - { name: template, label: Item template id, type: combo, default: "", forbidden_chars: " ",
+              options_from: { tool: items, value: template, hint: seen } }
+          - { name: quantity, label: Quantity, type: number, min: 1, max: 10000, step: 1, default: "1" }
+          - { name: quality, label: Quality, type: number, min: 0, max: 5, step: 1, default: "0" }
+        confirm: "Give {{.Inputs.quantity}} × {{.Inputs.template}} to {{.Row.name}}?"
+        sql: >-
+          insert into dune.items (inventory_id, stack_size, position_index, template_id, quality_level, stats)
+          select inv.id, :quantity::bigint,
+          coalesce((select max(i.position_index) + 1 from dune.items i where i.inventory_id = inv.id), 0),
+          :template, :quality::bigint, '{}'::jsonb
+          from dune.inventories inv join dune.player_state ps on ps.player_pawn_id = inv.actor_id
+          where inv.actor_id = :row.pawn::bigint and inv.inventory_type = 0
+          and ps.online_status = 'Offline' and length(:template::text) > 0
+          limit 1
+  - id: items
+    name: Items in the world
+    description: >-
+      Every item template id in any inventory on the battlegroup, with how many
+      stacks and how many items. Give item suggests these as you type.
+    list:
+      sql: >-
+        select template_id as template, count(*) as stacks,
+        sum(stack_size) as quantity,
+        sum(stack_size)::text || ' in the world' as seen
+        from dune.items group by template_id order by template_id
+      columns:
+        - { name: template, label: Item }
+        - { name: stacks, label: Stacks }
+        - { name: quantity, label: Items }
+        - { name: seen, hidden: true }
+
+  # The Market add-on (containers: above): each exchange, how many listings
+  # the market and players have on it, and what the market last did. Its
+  # settings are a row of its own table, so changing one rebuilds nothing; the
+  # next restock applies it. A listing is the broker's (Revy's) or a player's.
+  - id: market
+    name: Market
+    description: >-
+      The Exchange's NPC stock, kept by the Market add-on. Settings take effect
+      at the next restock; Restock now applies them at once.
+    list:
+      sql: >-
+        select e.exchange_name as exchange,
+        case when exists (select 1 from dune.dune_exchange_accesspoints a where a.exchange_id = e.id)
+        then 'yes' else 'not yet' end as terminal,
+        case when e.id in (select exchange_id from ygg.market_exchanges()) then 'yes' else 'no' end as served,
+        (select count(*) from dune.dune_exchange_orders o join dune.dune_exchange_sell_orders s on s.order_id = o.id
+        where o.exchange_id = e.id and o.owner_id = (select id from dune.actors where class = 'Revy' order by id limit 1)) as stock,
+        (select count(*) from dune.dune_exchange_orders o join dune.dune_exchange_sell_orders s on s.order_id = o.id
+        where o.exchange_id = e.id and not coalesce(o.is_npc_order, false)) as players,
+        coalesce(to_char(st.restocked_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC: ', '') || st.restock_result as restocked,
+        st.buyback_result as buyback,
+        format('price ×%s; %s; every %s min%s; buyback %s', trim_scale(c.price_multiplier),
+        case when c.stacks > 0 then c.stacks || ' stacks of each item' else 'stacks as the price list has them' end,
+        c.interval_minutes, case when c.auto then '' else ' (paused)' end,
+        case when c.buyback_percent > 0 then 'at ' || c.buyback_percent || '%, up to ' || c.buyback_max || ' a run' else 'off' end)
+        as settings
+        from dune.dune_exchanges e cross join ygg.market_state st cross join ygg.market_config c
+        order by e.id
+      key: exchange
+      columns:
+        - { name: exchange, label: Exchange }
+        - { name: terminal, label: Terminal }
+        - { name: served, label: Stocked }
+        - { name: stock, label: Market listings }
+        - { name: players, label: Player listings }
+        - { name: restocked, label: Last restock }
+        - { name: buyback, label: Last buyback }
+        - { name: settings, label: Settings }
+    actions:
+      - id: restock
+        name: Restock now
+        description: Lists again whatever players bought, and applies a change of price or stacks.
+        confirm: Restock every exchange the market serves now?
+        exec:
+          container: market
+          command: [sh, /ygg/market.sh, restock]
+      - id: buyback
+        name: Buy back now
+        description: Buys players' listings priced at or under the buyback percentage of the market's price.
+        confirm: Buy back players' cheap listings now? Their sellers are paid in Solari.
+        exec:
+          container: market
+          command: [sh, /ygg/market.sh, buyback]
+      - id: settings
+        name: Market settings
+        description: Leave a field blank to keep what it is now (the Settings column).
+        inputs:
+          - name: auto
+            label: Restock automatically
+            type: select
+            default: ""
+            options:
+              - { value: "", label: "Keep as it is" }
+              - { value: "on", label: "On" }
+              - { value: "off", label: "Off (paused)" }
+          - name: multiplier
+            label: Price multiplier
+            description: 1 sells at the price list's prices, 2 at twice them.
+            type: number
+            min: 0.1
+            max: 20
+            step: 0.1
+            default: ""
+          - name: stacks
+            label: Stacks of each item
+            description: 0 lists each item as the price list has it (2 stacks of most, more of vehicle parts).
+            type: number
+            min: 0
+            max: 20
+            step: 1
+            default: ""
+          - name: interval
+            label: Minutes between restocks
+            type: number
+            min: 5
+            max: 1440
+            step: 1
+            default: ""
+          - name: buyback
+            label: Buyback percentage
+            description: >-
+              A player's listing priced at or under this percentage of the
+              market's price is bought, its seller paid in Solari. 0 is off.
+            type: number
+            min: 0
+            max: 100
+            step: 1
+            default: ""
+          - name: buyback_max
+            label: Most listings bought a run
+            type: number
+            min: 1
+            max: 1000
+            step: 1
+            default: ""
+          - name: exchanges
+            label: Exchanges stocked
+            description: >-
+              Exchange names, separated by commas, or * for every exchange (an
+              exchange is stocked once a player has opened one of its terminals).
+            forbidden_chars: "'\";"
+            default: ""
+        sql: >-
+          update ygg.market_config set
+          auto = case :auto when 'on' then true when 'off' then false else auto end,
+          price_multiplier = coalesce(:multiplier::numeric, price_multiplier),
+          stacks = coalesce(:stacks::integer, stacks),
+          interval_minutes = coalesce(:interval::integer, interval_minutes),
+          buyback_percent = coalesce(:buyback::integer, buyback_percent),
+          buyback_max = coalesce(:buyback_max::integer, buyback_max),
+          exchanges = case when :exchanges = '' then exchanges when :exchanges = '*' then '' else :exchanges end
+          where id = 1
+      - id: stock
+        name: Stock item
+        description: >-
+          Lists stacks of one item from the price list on this exchange, kept
+          until bought (a restock leaves them alone; Clear takes them off).
+        row: true
+        inputs:
+          - name: item
+            label: Item
+            description: Its name in game or its template id (Items in the world lists template ids).
+          - name: grade
+            label: Grade
+            type: select
+            default: "0"
+            options:
+              - { value: "0", label: "0 (none)" }
+              - { value: "1", label: "1" }
+              - { value: "2", label: "2" }
+              - { value: "3", label: "3" }
+              - { value: "4", label: "4" }
+              - { value: "5", label: "5" }
+          - name: price
+            label: Price each
+            description: Solari per item. Blank is the market's own price.
+            type: number
+            min: 1
+            step: 1
+            default: ""
+          - { name: stacks, label: Stacks, type: number, min: 1, max: 100, step: 1, default: "1" }
+        confirm: "List {{.Inputs.stacks}} stacks of {{.Inputs.item}} (grade {{.Inputs.grade}}) on {{.Row.exchange}}?"
+        exec:
+          container: market
+          command:
+            - sh
+            - /ygg/market.sh
+            - stock
+            - "{{.Row.exchange}}"
+            - "{{.Inputs.item}}"
+            - "{{.Inputs.grade}}"
+            - "{{or .Inputs.price \"0\"}}"
+            - "{{.Inputs.stacks}}"
+      - id: clear
+        name: Clear
+        description: Takes every market listing off this exchange, those stocked by hand included. Players' listings stay.
+        row: true
+        danger: true
+        confirm: "Take all {{.Row.stock}} market listings off {{.Row.exchange}}? A restock lists them again unless the market is paused or no longer stocks it."
+        exec:
+          container: market
+          command: [sh, /ygg/market.sh, clear, "{{.Row.exchange}}"]
+
+# The Market add-on's schedule (ADR-252): a trigger runs scripts/market.star
+# every minute on the services server, which restocks and buys back once the
+# interval in the Market tool's settings has passed. Nothing runs until an
+# administrator allows this access on the seed's Access page; until then the
+# Market tool's buttons still work.
+# The battlegroup at a glance (yggdrasil ADR-249, ADR-254): two panels, each a
+# tab of the cluster, read from the tools above, and the cluster's and the
+# services server's Overviews laid out around those tools (ADR-256). The
+# tools' own actions stay on the Tools tab, since a panel's table of a tool's
+# list has no row buttons. A map server (a Sietch) keeps Yggdrasil's own
+# Overview: none of these tools run on it.
+panels:
+  - id: battlegroup-board
+    name: Battlegroup
+    description: The map servers and who is on them, as the game records them.
+    tab: cluster
+    body:
+      - stats:
+          - { label: Map servers, tool: battlegroup }
+          - { label: Players online, tool: players-online }
+          - { label: Characters, tool: characters }
+      - grid:
+          columns: 2
+          body:
+            - card:
+                title: Map servers
+                body:
+                  - table:
+                      tool: battlegroup
+                      columns: [map, sietch, players, state, build]
+                      formats:
+                        state: { as: badge, tones: { up: ok, down: bad } }
+                        players: { as: number }
+                      empty: No map server has checked in yet.
+                    refresh: 30s
+            - card:
+                title: Who is on
+                body:
+                  - table:
+                      tool: players-online
+                      columns: [player, map, since]
+                      formats:
+                        since: { as: time }
+                      empty: Nobody is on right now.
+                    refresh: 30s
+      - chart:
+          tool: battlegroup
+          x: map
+          series: [{ column: players, label: Players }]
+          empty: No map server has checked in yet.
+
+  - id: characters-board
+    name: Characters
+    description: Every character on the battlegroup, its Solari and experience, and the items in the world.
+    tab: cluster
+    body:
+      - stats:
+          - { label: Characters, tool: characters }
+          - { label: Solari held, tool: characters, column: solari, sum: true }
+          - { label: Item kinds in the world, tool: items }
+      - table:
+          tool: characters
+          columns: [name, status, solari, xp, last_login]
+          formats:
+            status: { as: badge, tones: { Online: ok, Offline: muted } }
+            solari: { as: number }
+            xp: { as: number }
+            last_login: { as: time }
+          empty: No character has been made yet.
+      - card:
+          title: Items in the world
+          description: Every item in any inventory, by template.
+          body:
+            - table:
+                tool: items
+                columns: [template, stacks, quantity]
+                formats:
+                  stacks: { as: number }
+                  quantity: { as: number }
+                empty: No items yet.
+
+views:
+  cluster:
+    - cells:
+        - { span: 12, blocks: [summary] }
+    - cells:
+        - span: 8
+          blocks:
+            - { block: "tool:battlegroup", refresh: 30s }
+            - members
+            - shared
+        - span: 4
+          blocks:
+            - { block: "tool:players-online", empty: Nobody is on right now., refresh: 30s }
+            - schedule
+            - backups
+    - cells:
+        - { span: 6, blocks: [volume] }
+        - { span: 6, blocks: [rename] }
+  services:
+    - cells:
+        - { span: 12, blocks: [resources] }
+    - cells:
+        - span: 7
+          blocks:
+            - { block: "tool:battlegroup", refresh: 30s }
+            - containers
+            - history
+            - built-from
+        - span: 5
+          blocks:
+            - { block: "tool:players-online", empty: Nobody is on right now., refresh: 30s }
+            - allocations
+            - facts
+            - backups
+  card:
+    facts:
+      - { label: Online, tool: players-online }
+      - { label: Maps, tool: battlegroup }
+
+uses:
+  db: read
+  exec:
+    - { container: market, command: [sh, /ygg/market.sh] }
+  kv: true
+  trigger: true
+
+scripts:
+  - id: market
+    source_path: scripts/market.star
+
+triggers:
+  - { id: market, script: market.tick, every: 1m }
+
 # ---------------------------------------------------------------------------
-# What has actually been checked, and what has not
+# What has been seen working, and what has not
 #
-# Checked against real, independently-published sources (a real community
-# Docker Compose file, CubeCoders AMP's own template and support forum, and
-# the dune-admin tool's own documentation), cross-referenced across at least
-# two of them wherever stated as confirmed above:
-#   - the service topology (postgres, two RabbitMQ brokers, gateway,
-#     director, text-router, the playable map itself)
-#   - every container's real command-line flags and environment variables
-#   - real port numbers (7777 game, 7888 IGW, 31982 RabbitMQ client)
-#   - the database is PostgreSQL only, "dune" as the ordinary username
-#   - the actual game binary runs natively on Linux, no Proton/VM
+# Seen live on a real node (0.5.x and 0.6.0's own tests):
+#   - every image loads from the depot and the pod provisions
+#   - db-init applies Funcom's schema; the partitions step fills all 35
+#     partitions from the template and adds none on a second run (tested
+#     against Funcom's real db-utils and postgres images)
+#   - the game broker's TLS listener on 5672 and its auth plugins (tested
+#     against Funcom's real RabbitMQ image)
+#   - FLS accepts the director for sh-<HostId>-<six letters> and refuses a
+#     suffix with a digit
 #
-# Checked live and confirmed since the previous version of this seed:
-#   - the SteamCMD package genuinely contains real docker-save tarballs
-#     under images/, at the exact paths every load_image step above names
-#   - every container image tag, by loading each tarball for real and
-#     reading back what the daemon reported -- 2064155-0-shipping shared
-#     across every battlegroup service, igw-postgres's own tag confirmed
-#     an exact match to what was already declared
-#   - what images/battlegroup/server-db-utils.tar is for: pulled the real
-#     tool out of the loaded image and read its source directly rather than
-#     inferring from behaviour. It is Funcom's own PostgreSQL schema CLI
-#     (initdb/startdb/updatedb, ~90 real .sql files), genuinely idempotent
-#     by its own docstrings, and now wired in as db-init (once: true,
-#     yggdrasil ADR-156) gating gateway/director/text-router/game on
-#     depends_on's completed condition
-#   - igw-postgres is the stock, unmodified official PostgreSQL Docker
-#     image (docker-entrypoint.sh, no custom /docker-entrypoint-initdb.d
-#     scripts) -- which is what let POSTGRES_SUPER_PASSWORD be resolved
-#     rather than left open: grepping the real image found no handling of
-#     it anywhere, so it was removed along with the db_super_password
-#     variable that generated it, and db-init's admin operations use the
-#     same "dune" role the project connection already does
-#   - this seed now validates and lints clean (`ygg-seed validate`,
-#     `ygg-seed lint`) against yggdrasil's own loader, which is the same
-#     one a control plane uses
-#
-# NOT checked -- real gaps, not just imperfections:
-#   - whether rmq-auth-shim is genuinely required infrastructure or a
-#     specific third party's own convenience script -- not declared as a
-#     container above pending that answer
-#   - this seed has never actually been provisioned. Validating and
-#     linting clean proves the document is well-formed, not that a real
-#     node can boot a pod from it -- that is the next real step, not this
-#     one. db-init's exact command-line invocation (updatedb.py --unattended
-#     with CLI-flag connection overrides) is confirmed correct by reading
-#     the tool's own source, not by watching it actually run against this
-#     seed's postgres container
+# Since then (0.6.3 to 0.6.5): a player connecting and playing; dune-admin
+# connecting to the database with the config.yaml this seed writes.
+# Not yet seen: the game reading the settings: block's files (0.7.0) -- the
+# path is the one run.sh links in, but no setting has been seen taking effect.
+# 0.7.1 proved a second Sietch (dimension 1, partition 1001) listed in game;
+# 0.8.0's cluster members (ADR-228) are seen running: both Sietches listed and
+# joinable in game. Not yet seen: Harko Village and the Deep Desert (0.9.0)
+# reachable in game from a Sietch, or a converted battlegroup (0.10.0) with
+# its services on their own server.
+# Not yet seen: the admin commands on Players online and Announcements
+# (0.16.0), which publish exactly what dune-admin publishes, through the same
+# rabbitmqctl eval in game-rmq.
+# The director logs "Missing required environment variable for IGWO": IGWO is
+# Funcom's Kubernetes API, used to scale map servers. The igwo-probe add-on
+# answers in its place; without it, on-demand maps do not start.
 # ---------------------------------------------------------------------------

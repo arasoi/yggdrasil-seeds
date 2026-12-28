@@ -5,7 +5,7 @@ description: >
   Dedicated server for ARK Survival Ascended. Several maps can share one copy
   of the game files and a cluster volume, so players keep their characters and
   items when they travel between maps.
-version: "5.9.0"
+version: "5.16.0"
 
 # The base game's own Steam listing — distinct from 2430930, the
 # SteamCMD-only dedicated-server tool app installed below, which has no
@@ -38,18 +38,28 @@ server:
   writable_paths:
     - { from: saved, to: /game/ShooterGame/Saved }
     - { from: config, to: /game/ShooterGame/Saved/Config }
-    # ARK's bundled CurseForge mod client writes here, inside the install
-    # rather than under Saved, and the install is mounted read-only. Without
-    # this the server initialises, prints its version, and then stops dead:
+    # ARK's bundled CurseForge mod client writes two directories inside the
+    # install rather than under Saved, and the install is mounted read-only:
+    # ModsUserData (its index, 83374/library.json) and Mods (the downloaded
+    # mods, Mods/83374/<mod>; 83374 is ASA's CurseForge game id). Without
+    # them writable it fails, for ModsUserData:
     #
     #     LogCFCore: Error: Unable to create a directory
     #       .../ShooterGame/Binaries/Win64/ShooterGame/ModsUserData/83374
     #
-    # and the log never advances again. Nothing says "crashed" -- the container
-    # keeps running and the readiness timeout eventually reports it up anyway,
-    # which is how this went unnoticed. Mounting a per-server directory over it
-    # lets the client write and start.
-    - { from: mods, to: /game/ShooterGame/Binaries/Win64/ShooterGame/ModsUserData }
+    # and for Mods, seen live on 5.12.0 with a mod list set, "Unable to create
+    # a directory .../ShooterGame/Mods/83374/.temp" and exit code 3 on every
+    # start.
+    #
+    # scope: cluster (Yggdrasil 0.108, ADR-240): a cluster's maps share one
+    # install and one mod list, so they share one copy of both, in the
+    # cluster's volume, and the index stays in step with the files it
+    # describes. cluster.serial_start below makes the members start one at a
+    # time, so the first finishes downloading or updating the mods before the
+    # next looks at them. A server outside a cluster gets its own. Not backed
+    # up: the server downloads them again from the mod list.
+    - { from: mods, to: /game/ShooterGame/Binaries/Win64/ShooterGame/ModsUserData, scope: cluster }
+    - { from: mod_files, to: /game/ShooterGame/Binaries/Win64/ShooterGame/Mods, scope: cluster }
     # HOME for the container's steam user. Everything Proton keeps per
     # server lives under here — the Wine prefix (compatdata), the native
     # steamclient.so ygg-proton stages into .steam/sdk64, and Proton's own
@@ -61,6 +71,10 @@ cluster:
   supported: true
   mount: /cluster
   args: ["-clusterid={{.ClusterID}}", "-ClusterDirOverride=/cluster"]
+  # One member starts at a time, the next once the previous is ready ("has
+  # successfully started!", which comes after the mod update), because they
+  # share the mods directories above (ADR-240).
+  serial_start: true
 
 containers:
   - role: game
@@ -162,7 +176,7 @@ containers:
     command: >-
       sh -c 'mkdir -p /game/ShooterGame/Saved/Logs;
       tail -F -n +1 /game/ShooterGame/Saved/Logs/ShooterGame.log 2>/dev/null &
-      exec ygg-proton ./ShooterGame/Binaries/Win64/ArkAscendedServer.exe "${ARK_MAP}?listen?SessionName=${ARK_SESSION_NAME}?Port={{.Ports.game}}?QueryPort={{.Ports.query}}?RCONPort={{.Ports.rcon}}?RCONEnabled=True?ServerAdminPassword=${ARK_ADMIN_PASSWORD}?MaxPlayers=${ARK_MAX_PLAYERS}" -WinLiveMaxPlayers="${ARK_MAX_PLAYERS}" -oldconsole -servergamelog ${ARK_BATTLEYE} -Port={{.Ports.game}}{{if .NodeAddress}} -PublicIPForEpic={{.NodeAddress}}{{end}} "$@"' ark
+      exec ygg-proton ./ShooterGame/Binaries/Win64/ArkAscendedServer.exe "${ARK_MAP}?listen?SessionName=${ARK_SESSION_NAME}?Port={{.Ports.game}}?QueryPort={{.Ports.query}}?RCONPort={{.Ports.rcon}}?RCONEnabled=True?ServerAdminPassword=${ARK_ADMIN_PASSWORD}?MaxPlayers=${ARK_MAX_PLAYERS}" -WinLiveMaxPlayers="${ARK_MAX_PLAYERS}" -oldconsole -servergamelog ${ARK_BATTLEYE} ${ARK_OPTIONS} ${ARK_MODS:+"-mods=$ARK_MODS"} ${ARK_PASSIVE_MODS:+"-passivemods=$ARK_PASSIVE_MODS"} -Port={{.Ports.game}}{{if .NodeAddress}} -PublicIPForEpic={{.NodeAddress}}{{end}} "$@"' ark
     workdir: /game
     env:
       HOME: /home/steam
@@ -180,19 +194,26 @@ containers:
       ARK_MAX_PLAYERS: "{{.Vars.max_players}}"
       # Unquoted where it is used: empty, or the one -NoBattlEye flag.
       ARK_BATTLEYE: "{{.Vars.battleye}}"
+      # The rest of the launch options, as one unquoted run of flags: each is
+      # either empty or a fixed flag, a number the control bounds, or one of a
+      # select's own values, so none can contain a space or a shell character.
+      # Anything free-text (mod ids) is passed separately and quoted instead.
+      ARK_OPTIONS: "{{.Vars.server_platform}} {{.Vars.exclusive_join}} {{.Vars.no_transfer_from_filtering}} {{.Vars.force_allow_cave_flyers}} {{.Vars.no_wild_babies}}{{if .Vars.max_save_backups}} -MaxNumOfSaveBackups={{.Vars.max_save_backups}}{{end}}{{if .Vars.gb_usage_to_force_restart}} -GBUsageToForceRestart={{.Vars.gb_usage_to_force_restart}}{{end}}"
+      ARK_MODS: "{{.Vars.mods}}"
+      ARK_PASSIVE_MODS: "{{.Vars.passive_mods}}"
       # The image always takes ownership of HOME; these are the seed's own
       # writable mounts that also have to belong to the container's user.
       # Unreal fails softly without it — unable to create ShooterGame.log it
       # falls back to Wine's stubbed Windows event log and dies with nothing
       # to read (ADR-047). Config is not listed separately: it is bind-mounted
       # nested under Saved, and chown -R crosses that mount boundary from the
-      # container's own view. mods is a sibling path under the read-only
-      # install root, not nested under Saved or cluster, so it needs its own
-      # entry -- without it, the exact CurseForge-client write failure the
+      # container's own view. mods and mod_files are sibling paths under the
+      # read-only install root, not nested under Saved or cluster, so each
+      # needs its own entry -- without it, the exact CurseForge-client write failure the
       # mods mount above exists to fix can still happen if this server's
       # writable directories land under a uid the steam user isn't remapped
       # to. Not yet hit live; added on inspection, not from an incident.
-      YGG_PROTON_CHOWN_DIRS: "/game/ShooterGame/Saved /game/ShooterGame/Binaries/Win64/ShooterGame/ModsUserData /cluster"
+      YGG_PROTON_CHOWN_DIRS: "/game/ShooterGame/Saved /game/ShooterGame/Binaries/Win64/ShooterGame/ModsUserData /game/ShooterGame/Binaries/Win64/ShooterGame/Mods /cluster"
       # Must end in the Steam app id — Proton's protonfixes parses it back
       # out of this path with a regex.
       STEAM_COMPAT_DATA_PATH: /home/steam/compatdata/2430930
@@ -255,15 +276,17 @@ variables:
   # Lost Colony (LostColony_WP) 2025-12-19, and Astraeos (Astraeos_WP)
   # 2025-02-14 are all recent enough to be easy to miss.
   #
-  # This costs custom/mod maps, which are a real and common ARK use case:
-  # a select control can only hold what it declares, so an operator running
-  # a Workshop map now has no field to type its code into. Accepted
-  # knowingly for the maps operators actually ask to run by name; revisit
-  # if mod-map support turns out to matter here.
+  # A combo, not a select: the list below is suggestions, and any other name
+  # can be typed. A mod map is run by its own map name with its CurseForge id
+  # in Mod ids below (the wiki's one example is Club ARK, BobsMissions_WP,
+  # which needs mod 1005639). This used to be a select, which cost every mod
+  # map: a select can only hold what it declares.
   - name: map
     label: Map
-    description: Which official map this server runs.
-    type: select
+    description: >-
+      Which map this server runs. Pick an official one, or type the name of a
+      mod map and add its mod below.
+    type: combo
     default: TheIsland_WP
     editable: true
     per_server: true
@@ -278,9 +301,9 @@ variables:
       - { value: Genesis_WP, label: "Genesis: Part 1" }
       - { value: Astraeos_WP, label: Astraeos, description: Paid DLC map. }
       - { value: LostColony_WP, label: Lost Colony, description: Paid DLC expansion map. }
-      - { value: BobsMissions_WP, label: Club ARK, description: "A minigame hub, not an open-world survival map." }
-  - { name: session_name, default: YggdrasilARK, editable: true, per_server: true }
-  - { name: max_players, default: "70", editable: true }
+      - { value: BobsMissions_WP, label: Club ARK, description: "A minigame hub, not an open-world survival map. Needs mod 1005639." }
+  - { name: session_name, label: Session name, description: "The name players see in the server browser.", default: YggdrasilARK, editable: true, per_server: true }
+  - { name: max_players, label: Max players, description: "How many players can be on the server at once.", default: "70", editable: true }
   # RCON only actually binds its port when an admin password is set —
   # verified live: without this the server starts normally but nothing
   # listens on the RCON port at all. Change it before exposing a server;
@@ -289,7 +312,77 @@ variables:
   # sensitive as either and was the one password-shaped control in this
   # seed left as plain text, found live: a cluster's settings page showed
   # it unmasked next to two siblings that correctly render as dots.
-  - { name: admin_password, type: password, default: changeme, editable: true }
+  #
+  # No default: it used to be "changeme", and RCON is always enabled on the
+  # command line with its port published, so every server nobody edited
+  # accepted full admin over RCON with a password anyone could guess.
+  # generate: password gives each new server its own. A server that stored
+  # its own value keeps it; a cluster member that was only inheriting the
+  # old default now resolves to empty, which per the note above means RCON
+  # does not bind and admin is off until an operator sets one.
+  - { name: admin_password, label: Admin password, description: "For RCON and the in-game admin commands. Generated when the server is created.", type: password, generate: password, editable: true }
+
+  # Admins. ASA reads ShooterGame/Saved/AllowedCheaterAccountIDs.txt: the
+  # players listed there can use admin (cheat) commands automatically, as if
+  # they had typed `enablecheats`, and need no admin password. One id per
+  # line, and it is the 32-character EOS id, not a SteamID64 -- the same id
+  # the Players online tool and the console's join lines show
+  # (ark.wiki.gg/wiki/Server_configuration, "Administrator Whitelisting",
+  # read 2026-12-15). The ASE file of a similar name, AllowedCheaterSteamIDs,
+  # does nothing here.
+  #
+  # Two variables rather than one, so a cluster can be both shared and
+  # extended: a member's own value replaces the cluster's for the same name,
+  # so with one variable, adding a single map-specific admin would mean
+  # retyping the whole cluster list on that map. admin_ids is stored once on
+  # the cluster page for every map; server_admin_ids is per_server, never
+  # offered on the cluster page, and the file holds both lists. A server
+  # outside a cluster simply has two boxes.
+  #
+  # Variables, not settings, because a setting must name a file key, an env
+  # var or an arg as its destination and this one feeds a whole file
+  # (configs/AllowedCheaterAccountIDs.txt.tmpl). Saving either rebuilds the
+  # server, like any variable.
+  #
+  # Plain text, comma-separated with no spaces, like mods below, and not the
+  # chip-style `tags` control: that control joins its words with ", " (a space
+  # after each comma), and a template has no way to trim, so every id after
+  # the first would be written to the file with a leading space and the player
+  # would silently not be an admin. Found live on 5.15.0, where the form also
+  # refused the second id because a space is in forbidden_chars.
+  #
+  # forbidden_chars keeps each id to letters and digits and the separating
+  # commas: the value is written into a file line by line, so a space or a
+  # quote would end up inside an id and the player would silently not be an
+  # admin.
+  #
+  # NOT VERIFIED AGAINST A RUNNING SERVER: the file name and folder are from
+  # the wiki, not from a server this seed started with an admin listed. Nor is
+  # it known whether the game reads the file at start or each time a player
+  # joins; the rebuild a save causes restarts the server either way.
+  - name: admin_ids
+    label: Admins
+    group: Admins
+    description: >-
+      EOS ids of the players who can use admin commands, without an admin
+      password, separated by commas with no spaces, for example
+      0002f076de9946db908e1c6ec0e9d293,00023c5edcbc49e985b02e9db4d03bc3. On a
+      cluster this list is shared by every map. Find a player's id on the
+      Admin tab or the Players online tool, or with `whoami` in the game's
+      console (the OSS Id).
+    default: ""
+    editable: true
+    forbidden_chars: " \t\"'\\;$`&|<>()"
+  - name: server_admin_ids
+    label: Extra admins on this server
+    group: Admins
+    description: >-
+      Additional admins for this server alone, on top of the cluster's list,
+      separated by commas with no spaces. The server's admin file holds both.
+    default: ""
+    editable: true
+    per_server: true
+    forbidden_chars: " \t\"'\\;$`&|<>()"
   # Default is BattlEye ON (empty true_value -- no flag needed), matching
   # both Pelican's BATTLE_EYE=1 default and AMP's "Disable BattlEye"
   # defaulting unchecked, both running the same Proton stack this seed
@@ -306,6 +399,124 @@ variables:
     default: ""
     editable: true
 
+  # Mods. ASA takes CurseForge project ids, comma-separated with no spaces, on
+  # the command line (ark.wiki.gg/wiki/Server_configuration, read 2026-12-02);
+  # the server downloads and updates them itself at every start, which is why
+  # the shared ModsUserData and Mods mounts above exist. Steam Workshop ids are an ASE thing
+  # and do nothing here.
+  #
+  # Not per_server: a cluster's maps normally share one mod list, and a
+  # cluster's page stores it once for every member. A member that needs its
+  # own (a mod map) overrides it on its own Settings page.
+  #
+  # forbidden_chars keeps the value to ids and commas. It reaches the launch
+  # line through the environment, quoted, so this is about a typo costing a
+  # server start rather than about the shell.
+  #
+  # NOT VERIFIED AGAINST A RUNNING SERVER: the flag spelling is from the wiki,
+  # not from a server started by this seed with a mod loaded.
+  - name: mods
+    label: Mod ids
+    group: Mods
+    description: >-
+      CurseForge mod ids to load, separated by commas with no spaces, for
+      example 931877,1005639. The server downloads and updates them when it
+      starts, so a restart picks up a mod's new version.
+    default: ""
+    editable: true
+    forbidden_chars: " \t\"'\\;$`&|<>()"
+  - name: passive_mods
+    label: Passive mod ids
+    group: Mods
+    description: >-
+      Mods whose data is loaded with their features switched off, separated by
+      commas. They are downloaded without being listed in Mod ids. Useful for
+      a mod's creatures or items that a map should know about but not spawn.
+    default: ""
+    editable: true
+    forbidden_chars: " \t\"'\\;$`&|<>()"
+
+  # Launch options. Each is a documented ASA argument and is off unless asked
+  # for, so a server that exists today starts exactly as it did.
+  - name: server_platform
+    label: Who can join
+    group: Rules and access
+    description: >-
+      Which platforms may connect. Leave it on every platform unless this
+      server should be PC only, or PC with one console.
+    type: select
+    default: ""
+    editable: true
+    options:
+      - { value: "", label: Every platform }
+      - { value: "-ServerPlatform=PC", label: PC only }
+      - { value: "-ServerPlatform=PC+XSX+WINGDK", label: PC and Xbox }
+      - { value: "-ServerPlatform=PC+PS5", label: PC and PlayStation }
+  - name: exclusive_join
+    label: Allow list only
+    group: Rules and access
+    description: >-
+      Only players on the allow list can join. The list is the
+      PlayersJoinNoCheckList.txt file in the server's config folder, which you
+      can edit on the Files tab.
+    type: bool
+    true_value: "-exclusivejoin"
+    false_value: ""
+    default: ""
+    editable: true
+  - name: no_transfer_from_filtering
+    label: Block single-player transfers
+    group: Cluster transfers
+    description: >-
+      Refuses characters and items uploaded from single-player or from a server
+      with no cluster id. The wiki says to keep it on even when this server is
+      in a cluster.
+    type: bool
+    true_value: "-NoTransferFromFiltering"
+    false_value: ""
+    default: ""
+    editable: true
+  - name: force_allow_cave_flyers
+    label: Flyers in caves
+    group: Dinos
+    description: Lets flying creatures enter caves on maps that normally refuse them.
+    type: bool
+    true_value: "-ForceAllowCaveFlyers"
+    false_value: ""
+    default: ""
+    editable: true
+  - name: no_wild_babies
+    label: No wild babies
+    group: Dinos
+    description: Stops baby creatures spawning in the wild.
+    type: bool
+    true_value: "-NoWildBabies"
+    false_value: ""
+    default: ""
+    editable: true
+  - name: max_save_backups
+    label: Save backups to keep
+    group: Server
+    description: How many automatic save backups the game keeps. Empty leaves the game's own default of 20.
+    type: number
+    min: 1
+    max: 1000
+    step: 1
+    default: ""
+    editable: true
+  - name: gb_usage_to_force_restart
+    label: Restart above this memory use (GB)
+    group: Server
+    description: >-
+      The game saves and restarts itself when it uses this much memory. 0 turns
+      it off. Empty leaves the game's own default of 35.
+    type: number
+    min: 0
+    max: 1024
+    step: 1
+    default: ""
+    editable: true
+
 # Groups exist to give the settings below a shape. The server page renders a
 # section of four or more groups as a tab rail with a filter over the whole
 # page (ADR-085), which is what makes a surface this size navigable at all —
@@ -314,6 +525,10 @@ variables:
 groups:
   - name: Server
     description: Identity, passwords, and how often the world is written to disk.
+  - name: Admins
+    description: Players who can use admin commands, without an admin password.
+  - name: Mods
+    description: CurseForge mods, loaded when the server starts.
   - name: Rules and access
     description: What the client is allowed to show and do.
     collapsed: true
@@ -2196,6 +2411,14 @@ config:
       parser: ini
       manage: patch
       importable: true
+    # The admin list (see the admin_ids variable). Written whole on every
+    # rebuild, so the file is exactly the two lists and removing a player from
+    # them revokes admin on the next start; a hand edit to this one file is
+    # overwritten. Under saved/, which is the server's own writable Saved
+    # directory, not the read-only install.
+    - path: saved/AllowedCheaterAccountIDs.txt
+      source_path: configs/AllowedCheaterAccountIDs.txt.tmpl
+      manage: always
 
 # Readiness is a declared mode now, not a substring, and the pattern is a Go
 # regular expression. This one is verified verbatim against a live server:
@@ -2212,6 +2435,20 @@ ready:
   mode: log
   pattern: "has successfully started!"
   timeout: 900s
+
+# Stop over RCON (ADR-211). Verified live under Proton: the server reads
+# nothing from stdin (SaveWorld typed into the console got no response) and
+# dies on SIGTERM within seconds without saving, so every stop lost play since
+# the last autosave. SaveWorld then DoExit over its own RCON saves and exits.
+# Skipped when admin_password is empty, since RCON then does not listen; the
+# stop falls back to SIGTERM as before. Needs agents on protocol 19.
+stop:
+  rcon:
+    port: rcon
+    password: "{{.Vars.admin_password}}"
+    commands: [SaveWorld, DoExit]
+  timeout: 120s
+  then: SIGTERM
 
 # No crash block, and the candidate stays a comment: `crash: {mode: log}` is
 # implemented now, and a match KILLS THE POD so the ordinary exit path can restart
@@ -2233,16 +2470,24 @@ ready:
 #   SurvivorOne [UniqueNetId:12345678901234567890123456789012 Platform:Steam] joined this ARK!
 #   SurvivorOne [UniqueNetId: Platform:None] left this ARK!
 #
-# That id is deliberately not captured. It is a 32-character hex EOS
-# (Epic Online Services) Product User ID, not a SteamID64 -- ASA
-# authenticates every player through EOS under the hood, even a Steam
-# client, so a real SteamID64 never appears here regardless of platform.
-# It is also frequently blank, especially on leave (`Platform:None` above
-# is a real, currently-running server's own leave line) -- an id this
-# unreliable, with no consumer once captured, is not worth the schema
-# surface. `.+?` non-greedy up to the literal ` [UniqueNetId:` is what
+# On join that id is captured as `account`: a 32-character hex EOS (Epic
+# Online Services) Product User ID, which is the one stable identity ASA
+# gives a server. It is not a SteamID64 -- ASA authenticates every player
+# through EOS under the hood, even a Steam client (`Platform:None` is what a
+# Steam client prints too), so a real SteamID64 never appears anywhere the
+# server can read. The control plane remembers it per game, shows it beside
+# the name, and lets an operator attach a Steam ID to it by hand.
+#
+# The group is optional (`?`) so a join line whose id is blank still lists
+# the player by name, as before. The leave rule captures nothing: the id is
+# frequently blank on leave (`Platform:None` above is a real, currently
+# running server's own leave line), and the player is matched back to their
+# join by name. `.+?` non-greedy up to the literal ` [UniqueNetId:` is what
 # lets the bracket (present on every real line, empty or not) anchor the
 # match regardless of what it contains.
+#
+# Needs Yggdrasil 0.134.0: an older control plane does not know the
+# `account` group and skips the whole seed at load.
 #
 # Sourced from CubeCoders AMP's production ark-sa template (a widely-run
 # commercial hosting panel's own Console.UserJoinRegex/UserLeaveRegex,
@@ -2266,8 +2511,146 @@ logs:
   values:
     - { name: game_version, label: "Game version", version: true, pattern: 'ARK Version: (\S+)' }
   events:
-    - { event: join,  pattern: '\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}: (?P<player>.+?) \[UniqueNetId:[^\]]*\] joined this ARK!' }
+    - { event: join,  pattern: '\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}: (?P<player>.+?) \[UniqueNetId:(?P<account>[0-9a-fA-F]{32})?[^\]]*\] joined this ARK!' }
     - { event: leave, pattern: '\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}: (?P<player>.+?) \[UniqueNetId:[^\]]*\] left this ARK!' }
 
 backup:
   include: [saved, config]
+
+# Admin tools over RCON (ADR-231: Yggdrasil 0.92), on the server's Tools tab,
+# through the same RCON the stop above uses. RCON listens only while an admin
+# password is set. Written from ARK's documented admin commands; the players
+# list is seen working on a real cluster.
+rcon:
+  port: rcon
+  password: "{{.Vars.admin_password}}"
+
+tools:
+  - id: players
+    name: Players online
+    description: Who is on the server now.
+    list:
+      rcon: ListPlayers
+      pattern: '^\s*(?P<number>\d+)\.\s+(?P<name>.+),\s+(?P<id>\S+)\s*$'
+      key: id
+      columns:
+        - { name: name, label: Player }
+        - { name: id, label: EOS ID }
+    actions:
+      - id: kick
+        name: Kick
+        row: true
+        confirm: "Kick {{.Row.name}}?"
+        rcon: "KickPlayer {{.Row.id}}"
+      - id: ban
+        name: Ban
+        row: true
+        danger: true
+        confirm: "Ban {{.Row.name}}? They cannot rejoin until unbanned."
+        rcon: "BanPlayer {{.Row.id}}"
+  - id: server
+    name: Server
+    description: Messages, saves and the world, sent over RCON.
+    actions:
+      - id: chat
+        name: Send chat
+        description: Posted in chat as the server.
+        inputs:
+          - { name: message, label: Message, default: "" }
+        rcon: "ServerChat {{.Inputs.message}}"
+      - id: broadcast
+        name: Broadcast
+        description: Shown in the middle of every player's screen.
+        inputs:
+          - { name: message, label: Message, default: "" }
+        rcon: "Broadcast {{.Inputs.message}}"
+      - id: save
+        name: Save world
+        rcon: SaveWorld
+      - id: time
+        name: Set time of day
+        inputs:
+          - { name: time, label: Time, description: "24-hour, as hh:mm.", default: "12:00", forbidden_chars: " ,;" }
+        rcon: "SetTimeOfDay {{.Inputs.time}}"
+      - id: unban
+        name: Unban a player
+        inputs:
+          - { name: id, label: EOS ID, description: "The player's Epic Online Services id, as Players online lists it.", default: "", forbidden_chars: " ,;" }
+        confirm: "Unban {{.Inputs.id}}?"
+        rcon: "UnbanPlayer {{.Inputs.id}}"
+      - id: wipe-wild-dinos
+        name: Wipe wild dinos
+        description: Destroys every wild creature; the game respawns them fresh.
+        danger: true
+        confirm: "Destroy every wild dino on this map?"
+        rcon: DestroyWildDinos
+
+# The Admin tab (ADR-250, ADR-254: Yggdrasil 0.123): who is on with Kick and
+# Ban beside each player, and the everyday server actions as buttons, through
+# the same RCON as the tools above. An operator allows the seed's RCON on its
+# Access page first.
+uses:
+  rcon: true
+
+scripts:
+  - id: admin
+    source_path: scripts/admin.star
+
+panels:
+  - id: admin
+    name: Admin
+    description: Who is on, and the everyday actions, sent over RCON.
+    tab: server
+    body:
+      - alert: { tone: info, text: Start the server to see who is on and to use these. }
+        show_when: { state: stopped }
+      - grid:
+          columns: 2
+          body:
+            - card:
+                title: Players online
+                body:
+                  - table:
+                      script: admin.players
+                      key: EOS ID
+                      columns: [Player, EOS ID]
+                      empty: Nobody is on right now.
+                      actions:
+                        - { id: kick, label: Kick, script: admin.kick, confirm: "Kick this player?" }
+                        - { id: ban, label: Ban, script: admin.ban, danger: true, confirm: "Ban this player? They cannot rejoin until unbanned on the Tools tab." }
+                    refresh: 30s
+            - card:
+                title: Server
+                body:
+                  - actions:
+                      - { id: save, label: Save world, script: admin.save }
+                      - id: broadcast
+                        label: Broadcast
+                        script: admin.broadcast
+                        inputs:
+                          - { name: message, label: Message, description: Shown in the middle of every player's screen., default: "" }
+                      - id: chat
+                        label: Send chat
+                        script: admin.chat
+                        inputs:
+                          - { name: message, label: Message, description: Posted in chat as the server., default: "" }
+                      - id: time
+                        label: Set time of day
+                        script: admin.set_time
+                        inputs:
+                          - { name: time, label: Time, description: "24-hour, as hh:mm.", default: "12:00" }
+        show_when: { state: running }
+
+# The Overview (ADR-256: Yggdrasil 0.125): players first, then the server's
+# own cards; the fleet card shows how many are on, for a server outside a
+# cluster (a cluster's maps share one card).
+views:
+  server:
+    - cells:
+        - { span: 12, blocks: [resources] }
+    - cells:
+        - { span: 7, blocks: [players, history, containers, built-from] }
+        - { span: 5, blocks: [allocations, facts, backups] }
+  card:
+    facts:
+      - { label: Online, tool: players }

@@ -4,7 +4,7 @@ name: Palworld
 description: >
   Open-world survival and creature collection. Players catch and deploy Pals to
   fight, build and automate, alone or with up to 31 others on one server.
-version: "1.3.0"
+version: "1.5.0"
 
 # The base game's own Steam listing — distinct from 2394010, the dedicated
 # server tool app installed below. icon is the store's own portrait capsule
@@ -1366,6 +1366,7 @@ variables:
       What appears in the community server list. Config key: ServerName.
     default: "Default Palworld Server"
     editable: true
+    forbidden_chars: '"\'
   - name: server_description
     group: Server
     label: Server description
@@ -1374,15 +1375,20 @@ variables:
       ServerDescription.
     default: ""
     editable: true
+    forbidden_chars: '"\'
   - name: admin_password
     group: Server
     type: password
     label: Admin password
     description: >-
       Password used to obtain administrative privileges on the server, and the
-      password RCON authenticates with. Config key: AdminPassword.
+      password RCON and the REST API authenticate with. Generated when the
+      server is created; both stay off while it is empty. Config key:
+      AdminPassword.
     default: ""
+    generate: password
     editable: true
+    forbidden_chars: '"\'
   - name: server_password
     group: Server
     type: password
@@ -1392,6 +1398,7 @@ variables:
       key: ServerPassword.
     default: ""
     editable: true
+    forbidden_chars: '"\'
   - name: allow_client_mod
     group: Server
     type: bool
@@ -1410,6 +1417,7 @@ variables:
       the server work it out, which is usually right. Config key: PublicIP.
     default: ""
     editable: true
+    forbidden_chars: '"\'
   - name: region
     group: Server
     label: Region
@@ -1417,6 +1425,7 @@ variables:
       Region code advertised to the community server list. Config key: Region.
     default: ""
     editable: true
+    forbidden_chars: '"\'
   - name: use_auth
     group: Server
     type: bool
@@ -1435,6 +1444,7 @@ variables:
       Where the server fetches its ban list from. Config key: BanListURL.
     default: "https://b.palworldgame.com/api/banlist.txt"
     editable: true
+    forbidden_chars: '"\'
   - name: show_player_list
     group: Server
     type: bool
@@ -1562,9 +1572,10 @@ variables:
     false_value: "False"
     label: Enable REST API
     description: >-
-      Enable the REST API, which uses the admin password for authentication. Config
-      key: RESTAPIEnabled.
-    default: "False"
+      Enable the REST API, which uses the admin password for authentication.
+      Yggdrasil's admin tools and Admin tab use it. Its port is published on the
+      node's loopback only, never on the network. Config key: RESTAPIEnabled.
+    default: "True"
     editable: true
 
   # ---- Voice chat --------------------------------------------------------
@@ -1656,3 +1667,165 @@ variables:
       bAllowEnhanceStat_WorkSpeed.
     default: "True"
     editable: true
+
+# Palworld's REST API (ADR-258: Yggdrasil 0.127), which Pocketpair documents
+# in place of its deprecated RCON. Yggdrasil reaches it through the node's
+# agent; its port is kind web, so it is published on the node's loopback only
+# and never on the network. Basic auth: the user admin and the admin password.
+# It needs Enable REST API under Remote access (on by default) and an admin
+# password (generated), then a rebuild for the game to listen.
+api:
+  port: rest
+  base: /v1/api
+  auth:
+    basic: { user: admin, password: "{{.Vars.admin_password}}" }
+
+# Admin tools (ADR-231), on the server's Tools tab.
+tools:
+  - id: players
+    name: Players online
+    description: Who is on the server now.
+    list:
+      http: { path: /players }
+      rows: players
+      key: userId
+      columns:
+        - { name: name, label: Player }
+        - { name: level, label: Level }
+        - { name: ping, label: Ping }
+        - { name: userId, label: User ID }
+    actions:
+      - id: kick
+        name: Kick
+        row: true
+        confirm: "Kick {{.Row.name}}?"
+        http:
+          method: POST
+          path: /kick
+          json: { userid: "{{.Row.userId}}", message: "You were kicked by an admin." }
+      - id: ban
+        name: Ban
+        row: true
+        danger: true
+        confirm: "Ban {{.Row.name}}? They cannot rejoin until unbanned."
+        http:
+          method: POST
+          path: /ban
+          json: { userid: "{{.Row.userId}}", message: "You were banned by an admin." }
+  - id: status
+    name: Status
+    description: How the server is running, as the game reports it.
+    list:
+      http: { path: /metrics }
+      columns:
+        - { name: currentplayernum, label: Players }
+        - { name: maxplayernum, label: Slots }
+        - { name: serverfps, label: FPS }
+        - { name: days, label: Days }
+        - { name: basecampnum, label: Bases }
+        - { name: uptime, label: Uptime (s) }
+  - id: server
+    name: Server
+    description: Messages, saves and shutting down.
+    actions:
+      - id: announce
+        name: Announce
+        description: Shown to everyone online.
+        inputs:
+          - { name: message, label: Message, default: "" }
+        http:
+          method: POST
+          path: /announce
+          json: { message: "{{.Inputs.message}}" }
+      - id: save
+        name: Save world
+        http: { method: POST, path: /save }
+      - id: info
+        name: Server info
+        http: { path: /info }
+      - id: unban
+        name: Unban a player
+        inputs:
+          - { name: userid, label: User ID, description: "As the players list shows it, such as steam_76561198000000000.", default: "" }
+        confirm: "Unban {{.Inputs.userid}}?"
+        http:
+          method: POST
+          path: /unban
+          json: { userid: "{{.Inputs.userid}}" }
+      - id: shutdown
+        name: Shut down
+        danger: true
+        description: Saves and stops the game after a countdown, warning players. Yggdrasil then shows it as stopped.
+        inputs:
+          - { name: seconds, label: Countdown (seconds), type: number, min: 1, max: 600, step: 1, default: "60" }
+          - { name: message, label: Message, default: "The server is shutting down." }
+        confirm: "Shut the server down in {{.Inputs.seconds}} seconds?"
+        http:
+          method: POST
+          path: /shutdown
+          json: { waittime: "{{.Inputs.seconds}}", message: "{{.Inputs.message}}" }
+
+# The Admin tab (ADR-250, ADR-254): the game's status, who is on with Kick and
+# Ban beside each player, and Save and Announce as buttons, through the same
+# REST API. An operator allows the seed's API on its Access page first.
+uses:
+  api: write
+
+scripts:
+  - id: admin
+    source_path: scripts/admin.star
+
+panels:
+  - id: admin
+    name: Admin
+    description: The game's status, who is on, and the everyday actions, through Palworld's REST API.
+    tab: server
+    body:
+      - alert: { tone: info, text: Start the server to see who is on and to use these. }
+        show_when: { state: stopped }
+      - stats:
+          - { label: Players, tool: status, column: currentplayernum }
+          - { label: Slots, tool: status, column: maxplayernum }
+          - { label: FPS, tool: status, column: serverfps }
+          - { label: In-game days, tool: status, column: days }
+        show_when: { state: running }
+        refresh: 30s
+      - grid:
+          columns: 2
+          body:
+            - card:
+                title: Players online
+                body:
+                  - table:
+                      script: admin.players
+                      key: User ID
+                      columns: [Player, Level, Ping, User ID]
+                      empty: Nobody is on right now.
+                      actions:
+                        - { id: kick, label: Kick, script: admin.kick, confirm: "Kick this player?" }
+                        - { id: ban, label: Ban, script: admin.ban, danger: true, confirm: "Ban this player? They cannot rejoin until unbanned on the Tools tab." }
+                    refresh: 30s
+            - card:
+                title: Server
+                body:
+                  - actions:
+                      - { id: save, label: Save world, script: admin.save }
+                      - id: announce
+                        label: Announce
+                        script: admin.announce
+                        inputs:
+                          - { name: message, label: Message, description: Shown to everyone online., default: "" }
+        show_when: { state: running }
+
+# The Overview (ADR-256: Yggdrasil 0.125): players first, then the server's
+# own cards; the fleet card shows how many are on (through the REST API).
+views:
+  server:
+    - cells:
+        - { span: 12, blocks: [resources] }
+    - cells:
+        - { span: 7, blocks: [players, history, containers, built-from] }
+        - { span: 5, blocks: [allocations, facts, backups] }
+  card:
+    facts:
+      - { label: Online, tool: players }

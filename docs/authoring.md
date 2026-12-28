@@ -326,6 +326,10 @@ or `.svg`, whichever the source actually is. **Setting both the top-level
 finishing a seed's branding means deleting the emoji, not layering a real
 icon on top of it.
 
+CI enforces this: `scripts/check-artwork.sh` fails the publish unless every
+bundle names all three, each a non-empty image file (checked by content, not
+extension). Run `bash scripts/check-artwork.sh` while authoring.
+
 ### Finding real art
 
 **A Steam-distributed game** almost always has usable art on Steam's own CDN,
@@ -336,6 +340,22 @@ https://cdn.cloudflare.steamstatic.com/steam/apps/<appid>/library_600x900.jpg   
 https://cdn.cloudflare.steamstatic.com/steam/apps/<appid>/logo.png              # -> logo (transparent)
 https://cdn.cloudflare.steamstatic.com/steam/apps/<appid>/library_hero.jpg      # -> banner (wide)
 ```
+
+Newer apps are not at those paths: Steam now serves their art under hashed
+`store_item_assets/...` paths, and the unhashed ones 404 (or, for
+`library_hero.jpg`, can return an older image). Ask the Store Browse API for the
+real filenames, then fetch them from
+`https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/<appid>/<value>`:
+
+```
+curl -sG 'https://api.steampowered.com/IStoreBrowseService/GetItems/v1' \
+  --data-urlencode 'input_json={"ids":[{"appid":<appid>}],"context":{"language":"english","country_code":"US"},"data_request":{"include_assets":true}}'
+# response.store_items[0].assets: library_capsule -> icon, library_hero -> banner
+```
+
+That list carries no logo for some apps (RuneScape: Dragonwilds is one). Use the
+developer's own site for it, as for a non-Steam game below, and say so in a
+comment beside `branding:`.
 
 Try the **install step's own `app_id` first** — check with `curl -sI` before
 assuming it has nothing, since some dedicated-server tool apps genuinely do

@@ -7,6 +7,10 @@ Add the entry in the same change that bumps a seed's `version:`. Heading format 
 `## <date>`; the publish workflow copies the three newest entries into the GitHub
 release notes.
 
+## 2026-12-28
+
+- **satisfactory 1.1.1**: The server's API port (TCP, the same number as the game port) is reachable by players again. It was marked as a web port, which Yggdrasil keeps private to the node, so after a rebuild the game's Server Manager could not add, claim or manage the server. Rebuild an existing server to take it; its port numbers do not change. Claim a new server promptly, since the first player to connect sets its admin password. Not yet checked with a game client.
+
 ## 2026-12-16
 
 - **ark-survival-ascended 5.16.0**: A player's EOS id is now recorded when they join, shown beside their name in the player lists, and kept on the new Players -> Known players page with the servers they have played on. ASA never tells a server a Steam ID, so an operator attaches one there by hand. Needs Yggdrasil 0.134.0 or newer: update the control plane before installing this.

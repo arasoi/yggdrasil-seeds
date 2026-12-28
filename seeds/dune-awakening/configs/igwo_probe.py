@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""An experiment: a stand-in for Funcom's Kubernetes API that answers like one.
+"""Starts Dune's on-demand maps: a stand-in for Funcom's Kubernetes API.
 
 Funcom's battlegroup director scales the on-demand maps through Funcom's
 Kubernetes operator (IGWO), reached as an in-cluster Kubernetes API. This
 answers the director over HTTPS as that API would, and logs every request it
 makes (method, path, body; never the Authorization header) to its console and
-to requests.jsonl, to learn what a replacement must answer.
+to requests.jsonl.
 
-The first version (0.10.1) answered as an empty cluster. This one (0.10.2)
-answers as a cluster whose operator scales the 30 on-demand maps:
+It answers as a cluster whose operator scales the 30 on-demand maps:
 
   - battlegroups/<name>: a minimal BattleGroup whose database template lists
     the on-demand maps' partitions (the director reads which partitions a map
@@ -19,7 +18,6 @@ answers as a cluster whose operator scales the 30 on-demand maps:
     igw.funcom.com/map-name, at zero replicas.
   - serversetscales/<name> PATCH: applied (JSON patch or merge patch), kept in
     memory, and logged as a "scale" line naming the map and its partitions.
-    Nothing is started: this only records what the director asks for.
   - battlegroupdirectorstats/<name> PATCH: accepted.
 
 Since 0.17.0 it is what starts those maps. Every map with a replica wanted is
@@ -34,7 +32,7 @@ The maps that always run (the Sietches, Overmap, Arrakeen, Harko Village, the
 Deep Desert) are deliberately absent: a partition the BattleGroup does not
 list is one the director leaves alone.
 
-Run by the seed's optional igwo-probe add-on (an experiment). Serves the
+Run by the seed's optional igwo-probe add-on. Serves the
 certificate it presents on plain HTTP as well (/ca.crt on port 8080), so it
 can be copied to where the director reads it.
 """

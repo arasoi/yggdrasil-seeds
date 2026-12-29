@@ -12,3 +12,6 @@
 # iCloud Drive conflict copies — files and directories
 *\ [0-9].*
 *\ [0-9]
+
+# Python bytecode, which would be packed into a bundle
+__pycache__/

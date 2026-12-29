@@ -53,12 +53,17 @@ itself:
 3. **Validate every bundle.** The strict gate, calling the same loader a control
    plane does. A failure here is one that would otherwise have happened on
    somebody's control plane.
-4. **Lint every bundle.** Reported, never a gate — these are rules the loader
+4. **Check every seed ships its artwork.** A gate (`scripts/check-artwork.sh`):
+   each bundle must name an icon, a logo and a banner, each a non-empty image
+   file beside `seed.yaml`, and must not use the top-level `icon:` emoji. The
+   loader accepts a seed with no branding, so without this a seed with no art
+   would publish.
+5. **Lint every bundle.** Reported, never a gate — these are rules the loader
    deliberately does not enforce, because it is applied to bundles older releases
    wrote.
-5. **Pack.** Produces `<id>-<version>.tar.gz` per seed, plus `seeds.json` and
+6. **Pack.** Produces `<id>-<version>.tar.gz` per seed, plus `seeds.json` and
    `SHA256SUMS`.
-6. **Publish**, replacing the channel's release.
+7. **Publish**, replacing the channel's release.
 
 **Packing runs to completion before anything on the remote is touched.** A
 catalog nobody could install fails while the existing release is still intact.

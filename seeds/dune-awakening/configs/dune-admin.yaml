@@ -1,0 +1,28 @@
+# dune-admin's own config, written by Yggdrasil for the director-panel
+# add-on. dune-admin reads it from $DUNE_ADMIN_CONFIG_DIR (/data, a volume
+# that survives rebuilds) and imports it into its own database ONCE, on the
+# first boot with an empty store; after that its own Settings page is the
+# source of truth and this file is not read again.
+#
+# control: local -- the "docker" provider drives the game through the docker
+# CLI and the host's daemon socket, which this container does not have and
+# must not be given. Start, stop and logs stay in Yggdrasil; dune-admin works
+# from the database.
+#
+# No broker settings: dune-admin's AMQP client verifies TLS against the
+# system roots only, and the game broker serves Funcom's self-signed
+# certificate, so its broker features cannot connect here.
+control: local
+
+db_host: postgres
+db_port: 5432
+db_user: dune
+db_pass: {{printf "%q" .Vars.db_password}}
+db_name: {{printf "%q" .Vars.db_name}}
+db_schema: dune
+
+listen_addr: ":8080"
+
+# Its own login stays off: only someone holding servers.manage_addons on this
+# server reaches the panel at all, through Yggdrasil's add-on origin.
+auth_enabled: false

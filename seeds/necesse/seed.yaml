@@ -1,0 +1,115 @@
+id: necesse
+schema: 3
+name: Necesse
+description: >
+  A top-down sandbox of exploring, building settlements and fighting bosses,
+  for up to 250 players on one dedicated server.
+version: "1.0.3"
+
+branding:
+  steam_app_id: 1169040
+  icon: icon.jpg
+  logo: logo.png
+  banner: banner.jpg
+
+architectures: [amd64]
+
+# Native Linux depot 1169375, which ships its own JRE under jre/. Launch line
+# cross-checked against the pelican-eggs/games-steamcmd Necesse egg.
+install:
+  shared: false
+  mount: { path: /game, mode: ro }
+  image: { base: steamcmd }
+  steps:
+    - op: steamcmd
+      app_id: 1169370
+
+server:
+  writable_paths:
+    # Without -localdir the server keeps cfg/server.cfg, saves/ and logs/ in
+    # ~/.config/Necesse. HOME is the writable path (not just that directory)
+    # so the entrypoint's privilege drop inherits the agent's uid.
+    - { from: home, to: /home/steam }
+    # Other server.cfg options (pause when empty, world border, MOTD...) are
+    # left to the file itself, editable from the Files tab under
+    # home/.config/Necesse/cfg/server.cfg -- its format is the game's own
+    # brace-delimited script, which no config parser here round-trips.
+
+containers:
+  - role: game
+    primary: true
+    image: { base: steamcmd }
+    # -Duser.home is required, not tidiness: Java takes its home directory
+    # from getpwuid(), not $HOME, and the entrypoint's privilege drop runs the
+    # game as a numeric uid with no passwd entry. Found live: without it the
+    # JVM's user.home was "?", and the server wrote its whole data directory
+    # to the relative path ?/.config under the read-only /game and exited.
+    command: >-
+      /game/jre/bin/java -Xms128M -Xmx{{.Vars.memory_mb}}M
+      -Duser.home=/home/steam
+      -Dterminal.jline=false -Dterminal.ansi=true
+      -jar /game/Server.jar -nogui
+      -world {{shellquote .Vars.world}}
+      -port {{.Ports.game}}
+      -slots {{.Vars.slots}}
+      {{if .Vars.password}}-password {{shellquote .Vars.password}}{{end}}
+    workdir: /game
+    env:
+      HOME: /home/steam
+      YGG_DROP_PRIVS: "1"
+    ports:
+      - { name: game, protocol: udp, default: 14159, kind: game }
+
+# Verified live on inari (game 1.3.3, 2026-11-18): a fresh world generates and
+# this line prints within about four seconds; the game port binds UDP on the
+# allocated number. "stop" saves and exits 0 in a few seconds.
+ready:
+  mode: log
+  pattern: "Type help for list of commands"
+  timeout: 300s
+
+stop:
+  command: "stop"
+  timeout: 60s
+  then: SIGTERM
+
+logs:
+  values:
+    # "Loading dedicated server on version 1.3.3."
+    - { name: game_version, label: "Game version", version: true, pattern: 'Loading dedicated server on version ([0-9][0-9.]*[0-9])' }
+
+connect:
+  label: "Join with IP"
+  copy: "{{.Endpoint.game}}"
+
+backup:
+  include: [home]
+
+variables:
+  - name: world
+    label: World name
+    description: The save to load, created on first start. A new name starts a new world.
+    default: World
+    editable: true
+  - name: slots
+    type: number
+    label: Player slots
+    min: 1
+    max: 250
+    step: 1
+    default: "10"
+    editable: true
+  - name: password
+    type: password
+    label: Join password
+    description: Leave blank for none.
+    default: ""
+    editable: true
+  - name: memory_mb
+    type: number
+    label: Java heap (MiB)
+    min: 512
+    max: 65536
+    step: 256
+    default: "2048"
+    editable: true

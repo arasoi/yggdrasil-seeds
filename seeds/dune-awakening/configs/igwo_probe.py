@@ -3,9 +3,13 @@
 
 Funcom's battlegroup director scales the on-demand maps through Funcom's
 Kubernetes operator (IGWO), reached as an in-cluster Kubernetes API. This
-answers the director over HTTPS as that API would, and logs every request it
-makes (method, path, body; never the Authorization header) to its console and
-to requests.jsonl.
+answers the director over HTTPS as that API would, and logs what it asks
+(method, path, body; never the Authorization header) to its console and to
+requests.jsonl. The director polls about once a second whether or not anybody
+is travelling, so a poll that was answered is logged once per start and then
+only counted, in one console line every ten minutes. requests.jsonl is kept
+under 5 MB, with one older file beside it (requests.jsonl.1). Until 0.24.3
+every poll was written to both, for ever: about 26 MB a day.
 
 It answers as a cluster whose operator scales the 30 on-demand maps:
 
@@ -53,6 +57,8 @@ KEY = os.path.join(DATA, "tls.key")
 LOG = os.path.join(DATA, "requests.jsonl")
 WANTED = os.path.join(DATA, "wanted.txt")
 MAX_BODY = 64 * 1024
+MAX_LOG = 5 * 1024 * 1024
+ROUTINE_EVERY = 600  # seconds between the console's counts of routine polls
 GROUP = "igw.funcom.com/v1"
 MAP_ANNOTATION = "igw.funcom.com/map-name"
 
@@ -100,8 +106,62 @@ def record(entry):
     line = json.dumps(entry, sort_keys=True)
     with lock:
         print("igwo-probe " + line, flush=True)
-        with open(LOG, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        # The log is only for reading afterwards, so a disk that refuses it
+        # must not cost the director its answer.
+        try:
+            if os.path.exists(LOG) and os.path.getsize(LOG) + len(line) > MAX_LOG:
+                os.replace(LOG, LOG + ".1")
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError as e:
+            print("igwo-probe could not write %s: %s" % (LOG, e), flush=True)
+
+
+def trim_log():
+    # A log from before 0.24.3 can be hundreds of MB: keep its newest part.
+    # Renaming it aside would keep all of it for as long as the new one takes
+    # to fill, which is now months.
+    try:
+        size = os.path.getsize(LOG)
+        if size <= MAX_LOG:
+            return
+        with open(LOG, "rb") as f:
+            f.seek(size - MAX_LOG // 2)
+            f.readline()  # the rest of a line cut in half
+            tail = f.read()
+        with open(LOG + ".tmp", "wb") as f:
+            f.write(tail)
+        os.replace(LOG + ".tmp", LOG)
+        print("igwo-probe trimmed requests.jsonl from %d to %d bytes" % (size, len(tail)), flush=True)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print("igwo-probe could not trim %s: %s" % (LOG, e), flush=True)
+
+
+routine_seen = {}  # (method, kind of object) -> polls since the last count
+routine_since = [time.monotonic()]
+
+
+def routine(method, path, status):
+    # Whether this is one of the director's polls, already logged once since
+    # this add-on started. Anything it did not get a 200 for is always logged.
+    _, plural, name = route(path)
+    if status != 200 or (method, plural, bool(name)) not in (
+            ("GET", "battlegroups", True), ("GET", "serversetscales", False),
+            ("GET", "serversetscales", True), ("PATCH", "battlegroupdirectorstats", True)):
+        return False
+    key = "%s %s" % (method, plural)
+    with lock:
+        first = key not in routine_seen
+        routine_seen[key] = routine_seen.get(key, 0) + 1
+        if time.monotonic() - routine_since[0] >= ROUTINE_EVERY:
+            print("igwo-probe %s answered since the last count: %s" % (
+                now(), ", ".join("%s %d" % kv for kv in sorted(routine_seen.items()))), flush=True)
+            for k in routine_seen:
+                routine_seen[k] = 0
+            routine_since[0] = time.monotonic()
+    return not first
 
 
 def now():
@@ -293,8 +353,9 @@ class Handler(BaseHTTPRequestHandler):
             self.rfile.read(length - MAX_BODY)
         headers = {k: v for k, v in self.headers.items() if k.lower() != "authorization"}
         status, obj, event = self.answer(body)
-        record({"t": now(), "method": self.command, "path": self.path, "headers": headers,
-                "body": body.decode("utf-8", "replace"), "answered": status})
+        if not routine(self.command, self.path, status):
+            record({"t": now(), "method": self.command, "path": self.path, "headers": headers,
+                    "body": body.decode("utf-8", "replace"), "answered": status})
         if event:
             record(event)
         self.reply(status, obj)
@@ -333,6 +394,7 @@ class CertHandler(BaseHTTPRequestHandler):
 def main():
     if not (os.path.exists(CERT) and os.path.exists(KEY)):
         raise SystemExit("no certificate in %s; the add-on's command makes one before starting this" % DATA)
+    trim_log()
     api = ThreadingHTTPServer(("0.0.0.0", 443), Handler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(CERT, KEY)

@@ -9,6 +9,7 @@ release notes.
 
 ## 2026-12-28
 
+- **dune-awakening 0.24.3**: The On-demand maps add-on no longer fills the disk. It wrote every poll from the director, about one a second, to `volumes/igwo-probe/data/requests.jsonl` and to its console for as long as it ran. It now logs each kind of poll once per start and counts the rest in one console line every ten minutes; map starts, stops and refused requests are still logged in full. The file is kept under 5 MB with one older copy, and a larger one is cut to its newest 2.5 MB at the next start.
 - **dune-awakening 0.24.2**: The certificate behind on-demand maps lasts ten years instead of 30 days, and its expiry is shown in the console at every start. A certificate made before this keeps its old expiry, and maps may stop starting once it passes: to renew, stop the services server, delete `tls.crt` and `tls.key` in `volumes/igwo-probe/data`, rebuild it on this version, copy the new `tls.crt` over `volumes/director/conf/igwo/ca.crt`, and restart. The add-on is now called On-demand maps (IGWO) rather than an experiment.
 - **satisfactory 1.1.1**: The server's API port (TCP, the same number as the game port) is reachable by players again. It was marked as a web port, which Yggdrasil keeps private to the node, so after a rebuild the game's Server Manager could not add, claim or manage the server. Rebuild an existing server to take it; its port numbers do not change. Claim a new server promptly, since the first player to connect sets its admin password. Not yet checked with a game client.
 
